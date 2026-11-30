@@ -1,0 +1,642 @@
+package dev.mux.shell.offline
+
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.Brush
+import dev.mux.shell.download.Enricher
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Bundle
+import android.os.StatFs
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.toColorInt
+import androidx.lifecycle.lifecycleScope
+import dev.mux.shell.AppManifest
+import dev.mux.shell.DownloadState
+import dev.mux.shell.ManifestAction
+import dev.mux.shell.PlayRequest
+import dev.mux.shell.app
+import dev.mux.shell.download.DownloadStore
+import dev.mux.shell.download.DownloadWorker
+import dev.mux.shell.download.LocalPlayback
+import dev.mux.shell.download.Storage
+import dev.mux.shell.player.ExternalPlayer
+import dev.mux.shell.player.PlayerActivity
+import dev.mux.shell.settings.SettingsActivity
+import dev.mux.shell.web.MainActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/**
+ * Downloads, per app, with each app's own sections and actions (its cached
+ * manifest). Works with no network: nothing here asks a server anything
+ * unless the user picks an action marked "online".
+ */
+class OfflineActivity : ComponentActivity() {
+
+    private var online by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val startApp = intent.getStringExtra(EXTRA_APP)
+        val fromStart = intent.getBooleanExtra(EXTRA_FROM_START, false)
+        lifecycleScope.launch(Dispatchers.IO) { app.downloads.rescan() }
+        checkOnline()
+        setContent {
+            MaterialTheme(colorScheme = Palette.scheme) {
+                Surface(Modifier.fillMaxSize(), color = Palette.Background) {
+                    // Background to the edges, content clear of the system bars.
+                    Box(Modifier.fillMaxSize().safeDrawingPadding()) { Screen(startApp, fromStart) }
+                }
+            }
+        }
+    }
+
+    private fun checkOnline() {
+        lifecycleScope.launch {
+            online = withContext(Dispatchers.IO) { app.http.reachable() }
+            // Fill in anything that was queued or made while the server was away.
+            if (online) app.downloads.enrichAll()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        checkOnline()
+    }
+
+    // ---------------------------------------------------------------------------
+
+    @OptIn(ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+    @Composable
+    private fun Screen(startApp: String?, fromStart: Boolean) {
+        val entries by app.downloads.all.collectAsState()
+        val manifests by app.manifests.all.collectAsState()
+        val live by app.downloads.live.collectAsState()
+        val art by app.downloads.artVersion.collectAsState()
+
+        val appsWithDownloads = entries.map { it.meta.request.app to it.meta.appName }.distinctBy { it.first }
+        val tabs = appsWithDownloads + ("" to "All")
+        var tab by rememberSaveable { mutableStateOf(tabs.indexOfFirst { it.first == startApp }.coerceAtLeast(0)) }
+        if (tab >= tabs.size) tab = 0
+        val currentApp = tabs.getOrNull(tab)?.first ?: ""
+        val manifest: AppManifest? = if (currentApp.isEmpty()) null else app.manifests.resolved(currentApp, tabs[tab].second)
+        var section by rememberSaveable(currentApp) { mutableStateOf(manifest?.sections?.firstOrNull()?.id) }
+        var openId by rememberSaveable { mutableStateOf<String?>(null) }
+        var creator by rememberSaveable { mutableStateOf<String?>(null) }
+        var confirm by remember { mutableStateOf<Pair<DownloadStore.Entry, ManifestAction>?>(null) }
+
+        confirm?.let { (e, a) ->
+            AlertDialog(
+                onDismissRequest = { confirm = null },
+                title = { Text(a.label) },
+                text = { Text("\"${titleOf(e)}\" (${LocalPlayback.originOf(e)}) — this removes this source's files from the phone.") },
+                confirmButton = { TextButton(onClick = {
+                    confirm = null
+                    val rest = app.downloads.sourcesOf(e.meta.id).filter { it.meta.id != e.meta.id }
+                    if (a.builtin == "delete") openId = rest.firstOrNull()?.meta?.id
+                    run(e, a)
+                }) { Text(a.label) } },
+                dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+            )
+        }
+
+        // One title, everything about it. The page follows the chosen source.
+        val first = openId?.let { id -> entries.firstOrNull { it.meta.id == id } }
+        if (first != null) {
+            val group = app.downloads.sourcesOf(first.meta.id).ifEmpty { listOf(first) }
+            var chosen by rememberSaveable(openId) { mutableStateOf<String?>(null) }
+            val opened = group.firstOrNull { it.meta.id == chosen } ?: group.first()
+            BackHandler { openId = null }
+            Detail(opened, group, live, art, onBack = { openId = null }, onChoose = { chosen = it.meta.id }) { e, a ->
+                if (a.confirm) confirm = e to a else run(e, a)
+            }
+            return
+        }
+
+        // One creator's downloads.
+        val byCreator = creator?.let { name -> entries.filter { it.meta.request.section == "onlyfans" && creatorName(it) == name } }
+        if (!byCreator.isNullOrEmpty()) {
+            BackHandler { creator = null }
+            CreatorScreen(creator!!, byCreator, live, art, onBack = { creator = null }) { openId = it.meta.id }
+            return
+        }
+
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(16.dp, 16.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Downloads", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(
+                        if (online) "Online" else "Offline · showing what is on this phone",
+                        fontSize = 12.sp, color = if (online) Color(0xFF7BD88F) else Color(0xFFBBBBBB),
+                    )
+                }
+                if (online && fromStart) TextButton(onClick = {
+                    startActivity(Intent(this@OfflineActivity, MainActivity::class.java).putExtra(MainActivity.EXTRA_RELOAD, true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    finish()
+                }) { Text("Go online") }
+                if (!online) TextButton(onClick = { checkOnline() }) { Text("Retry") }
+                TextButton(onClick = { startActivity(Intent(this@OfflineActivity, SettingsActivity::class.java)) }) { Text("Settings") }
+            }
+            val running = entries.count { it.meta.state in ACTIVE }
+            val stopped = entries.count { it.meta.state in STOPPED && !it.meta.superseded }
+            if (running > 0 || stopped > 0) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (running > 0) PageButton("⏸  Pause all ($running)") { app.downloads.pauseAll() }
+                    if (stopped > 0) PageButton("▶  Resume all ($stopped)") { app.downloads.resumeAll() }
+                }
+            }
+
+            if (entries.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Nothing downloaded yet.\nUse Download on any title in an app.", color = Color(0xFFAAAAAA), fontSize = 15.sp)
+                }
+                return@Column
+            }
+
+            ScrollableTabRow(selectedTabIndex = tab, edgePadding = 12.dp, containerColor = Color.Transparent) {
+                tabs.forEachIndexed { i, (slug, name) ->
+                    val color = manifests[slug]?.color?.let { runCatching { Color(it.toColorInt()) }.getOrNull() }
+                    Tab(selected = tab == i, onClick = { tab = i }, text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (color != null) Box(Modifier.width(8.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(color))
+                            if (color != null) Spacer(Modifier.width(6.dp))
+                            Text(manifests[slug]?.name ?: name)
+                        }
+                    })
+                }
+            }
+
+            val sections = manifest?.sections.orEmpty()
+            if (sections.size > 1) {
+                LazyRow(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(sections) { s ->
+                        FilterChip(selected = section == s.id, onClick = { section = s.id }, label = { Text(s.label) })
+                    }
+                }
+            }
+
+            val sec = sections.firstOrNull { it.id == section } ?: sections.firstOrNull()
+            val known = sections.map { it.id }.toSet()
+            val shown = entries
+                .filter { currentApp.isEmpty() || it.meta.request.app == currentApp }
+                .filter { e ->
+                    if (sec == null || sections.size <= 1) true
+                    // A section this manifest does not list (web links) belongs to the first.
+                    else (e.meta.request.section?.takeIf { it in known } ?: sections.first().id) == sec.id
+                }
+                .let { list ->
+                    if (sec?.sort == "title") list.sortedBy { titleOf(it).lowercase() } else list.sortedByDescending { it.meta.createdAt }
+                }
+
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(130.dp),
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (sec?.id == "onlyfans") {
+                    // By creator: one tile each, opening their downloads.
+                    val creators = shown.groupBy { creatorName(it) }.toSortedMap(String.CASE_INSENSITIVE_ORDER).toList()
+                    items(creators, key = { it.first }) { (name, list) -> CreatorTile(name, list, art) { creator = name } }
+                } else {
+                    // One card per title, however many sources it has.
+                    items(titlesOf(shown, entries), key = { g -> g.first().meta.id }) { g ->
+                        val e = focusOf(g)
+                        Card(e, live[e.meta.id], art, g.size) { openId = g.first().meta.id }
+                    }
+                }
+            }
+            StorageLine()
+        }
+    }
+
+    /** The titles with a source in [shown], each with ALL its sources, newest activity first. */
+    private fun titlesOf(shown: List<DownloadStore.Entry>, all: List<DownloadStore.Entry>): List<List<DownloadStore.Entry>> {
+        val wanted = shown.map { it.meta.id }.toSet()
+        val position = shown.mapIndexed { i, e -> e.meta.id to i }.toMap()
+        return app.downloads.titles(all)
+            .filter { g -> g.any { it.meta.id in wanted } }
+            .sortedBy { g -> g.minOf { position[it.meta.id] ?: Int.MAX_VALUE } }
+    }
+
+    /** The source a card speaks for: one that is downloading, else the last played. */
+    private fun focusOf(g: List<DownloadStore.Entry>) = g.firstOrNull { it.meta.state in ACTIVE } ?: g.first()
+
+    private fun titleOf(e: DownloadStore.Entry) = e.meta.details?.title?.ifBlank { null } ?: e.meta.request.title
+
+    private fun creatorName(e: DownloadStore.Entry): String =
+        e.meta.creator?.title?.ifBlank { null } ?: Enricher.meta(e, "performer") ?: Enricher.meta(e, "site") ?: "Unknown creator"
+
+    /** A stored image beside the first download that has it; re-read when [art] moves. */
+    @Composable
+    private fun artwork(candidates: List<DownloadStore.Entry>, name: String, art: Int, sample: Int = 2): Bitmap? {
+        val bitmap by produceState<Bitmap?>(null, candidates.firstOrNull()?.meta?.id, name, art) {
+            value = withContext(Dispatchers.IO) { candidates.firstNotNullOfOrNull { loadImage(it, name, sample) } }
+        }
+        return bitmap
+    }
+
+    @Composable
+    private fun Card(e: DownloadStore.Entry, live: dev.mux.shell.download.Live?, art: Int, sources: Int = 1, onClick: () -> Unit) {
+        val poster = artwork(listOf(e), Enricher.POSTER, art)
+        val progress = LocalPlayback.progressOf(app, e)
+        Column(Modifier.clickable(onClick = onClick)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp))) {
+                Art(poster, titleOf(e), Modifier.fillMaxSize())
+                if (progress != null && progress.duration > 0) {
+                    LinearProgressIndicator(
+                        progress = { (progress.position / progress.duration).toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(3.dp).align(Alignment.BottomCenter),
+                    )
+                }
+                // A strip along the bottom, so the poster stays recognisable while it downloads.
+                if (e.meta.state != DownloadState.DONE) TransferStrip(e, live, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+                TransferControl(e, Modifier.align(Alignment.TopEnd).padding(6.dp))
+                // How many sources this title has.
+                if (sources > 1) {
+                    Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(28.dp).clip(CircleShape).background(Palette.Primary), contentAlignment = Alignment.Center) {
+                        Text("$sources", color = Palette.OnPrimary, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+            Text(titleOf(e), color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            val under = listOfNotNull(
+                e.meta.details?.studio ?: Enricher.meta(e, "source") ?: Enricher.meta(e, "site"),
+                e.meta.details?.date?.take(4),
+            ).joinToString(" · ")
+            if (under.isNotBlank()) Text(under, color = Color(0xFF999999), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    /** The add-on's account card: a round picture with the name under it. */
+    @Composable
+    private fun CreatorTile(name: String, list: List<DownloadStore.Entry>, art: Int, onClick: () -> Unit) {
+        val picture = artwork(list, Enricher.CREATOR, art) ?: artwork(list, Enricher.POSTER, art)
+        Column(Modifier.clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+            Art(picture, initials(name), Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape).border(1.dp, Palette.OfLine, CircleShape))
+            Text(name, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            val busy = list.count { it.meta.state != DownloadState.DONE }
+            Text("${list.size} download${if (list.size == 1) "" else "s"}" + if (busy > 0) " · $busy in progress" else "", color = Palette.OfMuted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        }
+    }
+
+    @Composable
+    private fun CreatorScreen(
+        name: String,
+        list: List<DownloadStore.Entry>,
+        live: Map<String, dev.mux.shell.download.Live>,
+        art: Int,
+        onBack: () -> Unit,
+        onOpen: (DownloadStore.Entry) -> Unit,
+    ) {
+        val profile = list.firstNotNullOfOrNull { it.meta.creator }
+        val banner = artwork(list, Enricher.CREATOR_BANNER, art, 1)
+        val avatar = artwork(list, Enricher.CREATOR, art, 1)
+        var tab by rememberSaveable(name) { mutableStateOf("all") }
+        val busy = list.count { it.meta.state != DownloadState.DONE }
+        val shown = list
+            .filter { tab == "all" || (tab == "done") == (it.meta.state == DownloadState.DONE) }
+            .sortedByDescending { it.meta.createdAt }
+
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(170.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    Text("‹ Downloads", color = Palette.Foreground, fontSize = 14.sp, modifier = Modifier.clickable(onClick = onBack).padding(vertical = 14.dp))
+                    CreatorHeader(
+                        name, profile, banner, avatar,
+                        tabs = listOfNotNull(
+                            "all" to "All ${list.size}",
+                            "done" to "Downloaded ${list.size - busy}",
+                            if (busy > 0) "busy" to "In progress $busy" else null,
+                        ),
+                        tab = tab, onTab = { tab = it },
+                    )
+                    val running = list.filter { it.meta.state in ACTIVE }
+                    val stopped = list.filter { it.meta.state in STOPPED }
+                    if (running.isNotEmpty() || stopped.isNotEmpty()) {
+                        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (running.isNotEmpty()) PageButton("⏸  Pause these") { running.forEach { app.downloads.pause(it.meta.id) } }
+                            if (stopped.isNotEmpty()) PageButton("▶  Resume these") { stopped.forEach { app.downloads.start(it.meta.id, now = true) } }
+                        }
+                    }
+                }
+            }
+            items(shown, key = { it.meta.id }) { e -> VideoTile(e, live[e.meta.id], art, onDetails = { onOpen(e) }) }
+        }
+    }
+
+    /** The performer page's video tile: the picture, a play mark, the length. Tap plays; ⋮ opens the details. */
+    @Composable
+    private fun VideoTile(e: DownloadStore.Entry, live: dev.mux.shell.download.Live?, art: Int, onDetails: () -> Unit) {
+        val picture = artwork(listOf(e), Enricher.POSTER, art)
+        val playable = LocalPlayback.playable(e)
+        Column {
+            Box(Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(6.dp)).clickable { if (playable) primary(e) else onDetails() }) {
+                Art(picture, titleOf(e), Modifier.fillMaxSize())
+                if (playable) Text("▶", color = Color(0xD9FFFFFF), fontSize = 30.sp, modifier = Modifier.align(Alignment.Center))
+                val seconds = e.meta.parts.sumOf { it.duration ?: 0.0 }
+                if (seconds > 0) Text(
+                    PlayerActivity.fmt(seconds), color = Color.White, fontSize = 10.sp,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xBF000000)).padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                TransferControl(e, Modifier.align(Alignment.TopEnd).padding(6.dp))
+                if (e.meta.state != DownloadState.DONE) TransferStrip(e, live, Modifier.align(Alignment.BottomStart).fillMaxWidth(if (seconds > 0) 0.72f else 1f))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(titleOf(e), color = Color.White, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).clickable(onClick = onDetails).padding(top = 4.dp))
+                Text("⋮", color = Palette.OfMuted, fontSize = 20.sp, modifier = Modifier.clickable(onClick = onDetails).padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+        }
+    }
+
+    /** Pause while it runs, resume when it has stopped; nothing once complete. */
+    @Composable
+    private fun TransferControl(e: DownloadStore.Entry, modifier: Modifier) {
+        when {
+            e.meta.state in ACTIVE -> RoundControl("⏸", modifier) { app.downloads.pause(e.meta.id) }
+            e.meta.state in STOPPED && !e.meta.superseded -> RoundControl("▶", modifier) { app.downloads.start(e.meta.id, now = true) }
+        }
+    }
+
+    @Composable
+    private fun TransferStrip(e: DownloadStore.Entry, live: dev.mux.shell.download.Live?, modifier: Modifier) {
+        Column(modifier.background(Color(0xCC000000)).padding(6.dp)) {
+            val d = live?.done ?: e.meta.bytesDone
+            val t = live?.total ?: e.meta.bytesTotal
+            val speed = if (e.meta.state == DownloadState.DOWNLOADING) live?.speed().orEmpty() else ""
+            Text(
+                if (e.meta.state == DownloadState.DOWNLOADING && t > 0) "${d * 100 / t}%" + if (speed.isNotBlank()) " · $speed" else "" else stateLabel(e),
+                color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (t > 0) LinearProgressIndicator(progress = { (d.toFloat() / t).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+        }
+    }
+
+    @Composable
+    private fun Detail(
+        e: DownloadStore.Entry,
+        group: List<DownloadStore.Entry>,
+        liveAll: Map<String, dev.mux.shell.download.Live>,
+        art: Int,
+        onBack: () -> Unit,
+        onChoose: (DownloadStore.Entry) -> Unit,
+        actOn: (DownloadStore.Entry, ManifestAction) -> Unit,
+    ) {
+        val live = liveAll[e.meta.id]
+        fun act(a: ManifestAction) = actOn(e, a)
+        // The title's description comes from whichever source has it (a web video has none).
+        val d = e.meta.details ?: group.firstNotNullOfOrNull { it.meta.details }
+        val dated = group.firstOrNull { it.meta.details != null } ?: e
+        val rows = group.map { s ->
+            val l = liveAll[s.meta.id]
+            val speed = if (s.meta.state == DownloadState.DOWNLOADING) l?.speed().orEmpty() else ""
+            SourceRow(
+                origin = LocalPlayback.originOf(s),
+                quality = LocalPlayback.qualityOf(s),
+                size = LocalPlayback.sizeOf(s).takeIf { it > 0 }?.let(DownloadWorker::human).orEmpty(),
+                name = s.meta.release ?: s.meta.parts.firstOrNull()?.filename ?: s.meta.request.title,
+                status = listOfNotNull(
+                    LocalPlayback.stateOf(s, l?.done ?: s.meta.bytesDone),
+                    if (s.meta.parts.size > 1) "${s.meta.parts.size} files" else null,
+                    speed.ifBlank { null },
+                    s.meta.error?.takeIf { s.meta.state == DownloadState.ERROR },
+                ).joinToString(" · "),
+                lastPlayed = s.meta.lastPlayedAt?.let { "played " + android.text.format.DateUtils.getRelativeTimeSpanString(it) },
+                selected = s.meta.id == e.meta.id,
+                onSelect = { onChoose(s) },
+                onPlay = if (LocalPlayback.playable(s)) ({ onChoose(s); actOn(s, ManifestAction("resume", "Play", "resume")) }) else null,
+                onPause = if (s.meta.state in ACTIVE) ({ app.downloads.pause(s.meta.id) }) else null,
+                onResume = if (s.meta.state in STOPPED && !s.meta.superseded) ({ app.downloads.start(s.meta.id, now = true) }) else null,
+                onDelete = { actOn(s, ManifestAction("delete", "Delete from phone", "delete", confirm = true)) },
+            )
+        }
+        val manifest = app.manifests.resolved(e.meta.request.app, e.meta.appName)
+        val progress = LocalPlayback.progressOf(app, e)
+        val size = e.meta.parts.sumOf { it.size ?: 0L }
+        val done = live?.done ?: e.meta.bytesDone
+        val total = live?.total ?: e.meta.bytesTotal
+        val finished = e.meta.state == DownloadState.DONE
+        val speed = if (e.meta.state == DownloadState.DOWNLOADING) live?.speed().orEmpty() else ""
+
+        val view = TitleView(
+            title = titleOf(dated),
+            sources = rows,
+            studio = listOfNotNull(d?.studio ?: Enricher.meta(e, "source") ?: Enricher.meta(e, "site"), d?.network).joinToString(" · ").ifBlank { null },
+            creator = e.meta.creator?.title ?: Enricher.meta(e, "performer"),
+            details = d,
+            seconds = d?.runtime ?: e.meta.parts.sumOf { it.duration ?: 0.0 }.takeIf { it > 0 },
+            poster = artwork(listOf(dated) + group, Enricher.POSTER, art, 1),
+            backdrop = artwork(listOf(dated) + group, Enricher.BACKDROP, art, 1),
+            parts = e.meta.parts,
+            sizeLabel = if (size > 0) DownloadWorker.human(size) else "",
+            state = e.meta.state,
+            statusLine = if (finished) "Downloaded to this phone and ready to play." else stateLabel(e),
+            progress = if (!finished && total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null,
+            progressLabel = if (!finished && total > 0) "${DownloadWorker.human(done)} of ${DownloadWorker.human(total)} · ${done * 100 / total}%" + if (speed.isNotBlank()) " · $speed" else "" else null,
+            routeLine = e.meta.route?.let(dev.mux.shell.download.Sources::routeText),
+            routeNote = e.meta.routeNote?.takeIf { !finished },
+            playable = LocalPlayback.playable(e),
+            resumeAt = progress?.position?.takeIf { it > 30 && (progress.duration <= 0 || it < progress.duration * 0.95) },
+            waitingForDetails = d == null && group.any { Enricher.titleUrl(it.meta.request.resolve) != null },
+        )
+
+        // Pause/resume first, then the app's own actions (Play is the main button above).
+        val actions = buildList {
+            when {
+                e.meta.state in ACTIVE -> add(PageAction("⏸  Pause") { act(ManifestAction("_pause", "Pause download", "pause")) })
+                e.meta.state in STOPPED && !e.meta.superseded -> add(PageAction("▶  Resume download") { act(ManifestAction("_resume", "Resume download", "continue")) })
+            }
+            manifest.actions.filterNot { it.builtin in setOf("play", "resume", "delete") }.forEach { a ->
+                val disabled = a.online && !online
+                add(PageAction(a.label + if (disabled) " (offline)" else "", !disabled, a.builtin == "delete") { act(a) })
+            }
+            if (finished) add(PageAction("Download the current version too", online) { act(ManifestAction("_version", "Download the current version too", "version", online = true)) })
+        }
+
+        TitlePage(
+            view, actions, onBack,
+            onPlay = { fromStart ->
+                act(ManifestAction("resume", "Play", if (fromStart || view.resumeAt == null) "play" else "resume"))
+            },
+            onPlayFrom = { seconds ->
+                lifecycleScope.launch { localRequest(e, fromStart = false)?.let { PlayerActivity.start(this@OfflineActivity, it.copy(startAt = seconds)) } }
+            },
+        )
+    }
+
+    private fun stateLabel(e: DownloadStore.Entry) = when (e.meta.state) {
+        DownloadState.QUEUED -> if (app.prefs.wifiOnly) "Waiting for Wi-Fi" else "Queued"
+        DownloadState.PREPARING -> "Server is preparing…"
+        DownloadState.DOWNLOADING -> "Downloading"
+        DownloadState.PAUSED -> "Paused"
+        DownloadState.NEEDS_LOGIN -> "Sign in to ${e.meta.appName}"
+        DownloadState.ERROR -> "Failed: ${e.meta.error ?: ""}"
+        DownloadState.DONE -> ""
+    }
+
+    @Composable
+    private fun StorageLine() {
+        val text by produceState("", Unit) {
+            value = withContext(Dispatchers.IO) {
+                val used = app.downloads.all.value.sumOf { it.meta.parts.sumOf { p -> p.size ?: 0L } }
+                val free = runCatching { StatFs(getExternalFilesDir(null)!!.path).availableBytes }.getOrDefault(0L)
+                "${DownloadWorker.human(used)} downloaded · ${DownloadWorker.human(free)} free · ${Storage.rootLabel(this@OfflineActivity)}"
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(text, color = Color(0xFF888888), fontSize = 11.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = { lifecycleScope.launch(Dispatchers.IO) { app.downloads.rescan() } }) { Text("Rescan folder") }
+        }
+    }
+
+    // ---- actions ---------------------------------------------------------------
+
+    private fun primary(e: DownloadStore.Entry) {
+        if (e.meta.state != DownloadState.DONE) {
+            if (e.meta.state in setOf(DownloadState.PAUSED, DownloadState.ERROR, DownloadState.NEEDS_LOGIN, DownloadState.QUEUED)) app.downloads.start(e.meta.id, now = true)
+            // Play what has arrived; the player waits at the end of it.
+            if (!LocalPlayback.playable(e)) return
+        }
+        val p = app.progress.get(e.meta.request.app, e.meta.request.key)
+        run(e, ManifestAction("resume", "Resume", if (p != null && p.position > 30) "resume" else "play"))
+    }
+
+    private fun run(e: DownloadStore.Entry, a: ManifestAction) {
+        when (a.builtin) {
+            "play" -> lifecycleScope.launch { localRequest(e, fromStart = true)?.let { PlayerActivity.start(this@OfflineActivity, it) } }
+            "resume" -> lifecycleScope.launch { localRequest(e, fromStart = false)?.let { PlayerActivity.start(this@OfflineActivity, it) } }
+            "external" -> lifecycleScope.launch { localRequest(e, fromStart = false)?.let { ExternalPlayer.open(this@OfflineActivity, it) } }
+            "delete" -> lifecycleScope.launch(Dispatchers.IO) { app.downloads.delete(e.meta.id) }
+            "pause" -> app.downloads.pause(e.meta.id)
+            "version" -> lifecycleScope.launch {
+                val message = withContext(Dispatchers.IO) {
+                    runCatching { if (app.downloads.addVersion(e)) "Downloading another version" else "You already have the current version" }
+                        .getOrElse { "Could not check: ${it.message}" }
+                }
+                android.widget.Toast.makeText(this@OfflineActivity, message, android.widget.Toast.LENGTH_LONG).show()
+            }
+            // Carry on from the bytes already here ("redownload" starts over).
+            "continue" -> app.downloads.start(e.meta.id, now = true)
+            "redownload" -> {
+                app.downloads.update(e.meta.id) { it.copy(state = DownloadState.QUEUED, error = null, parts = it.parts.map { p -> p.copy(done = false) }) }
+                app.downloads.start(e.meta.id)
+            }
+            "openUrl" -> {
+                val raw = a.url?.let { template(it, e) } ?: return
+                val path = if (raw.contains("://") || raw.startsWith("/app/")) raw else "/app/${e.meta.request.app}${if (raw.startsWith("/")) "" else "/"}$raw"
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .setData(Uri.parse(app.http.absolute(path)))
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                )
+            }
+        }
+    }
+
+    private fun metaValue(e: DownloadStore.Entry, path: String): String? {
+        val key = path.removePrefix("meta.")
+        return (e.meta.request.meta[key] as? JsonPrimitive)?.contentOrNull
+    }
+
+    private fun template(t: String, e: DownloadStore.Entry): String =
+        Regex("\\{([a-zA-Z0-9_.]+)\\}").replace(t) { m ->
+            when (val k = m.groupValues[1]) {
+                "key" -> e.meta.request.key
+                "title" -> Uri.encode(e.meta.request.title)
+                else -> metaValue(e, k) ?: ""
+            }
+        }
+
+    private suspend fun localRequest(e: DownloadStore.Entry, fromStart: Boolean): PlayRequest? = withContext(Dispatchers.IO) {
+        LocalPlayback.request(app, e, fromStart)
+    }
+
+    private fun loadImage(e: DownloadStore.Entry, name: String, sample: Int): Bitmap? = runCatching {
+        val dir = app.downloads.dirOf(e) ?: return null
+        val file = Enricher.image(dir, name) ?: return null
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        contentResolver.openInputStream(file.uri)!!.use { BitmapFactory.decodeStream(it, null, options) }
+    }.getOrNull()
+
+    companion object {
+        private val ACTIVE = setOf(DownloadState.QUEUED, DownloadState.PREPARING, DownloadState.DOWNLOADING)
+        private val STOPPED = setOf(DownloadState.PAUSED, DownloadState.ERROR, DownloadState.NEEDS_LOGIN)
+
+        const val EXTRA_APP = "app"
+        const val EXTRA_FROM_START = "fromStart"
+    }
+}

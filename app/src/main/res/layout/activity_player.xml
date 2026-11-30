@@ -1,0 +1,259 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  THE VIDEO IS A SURFACEVIEW AND NOTHING ABOVE IT IN THE TREE IS TRANSFORMED.
+  A SurfaceView is a separate layer handed straight to the display hardware:
+  the phone's own video processing applies to it and it is shown at its own
+  resolution, which is how MX Player and VLC draw. A TextureView, or any
+  alpha/filter/transform on an ancestor, turns it into a GPU texture inside
+  the app's window instead: washed out and softer (riven-tpdb-frontend's
+  AGENTS.md has the whole story). Zoom scales the AspectRatioFrameLayout that
+  holds the surface; SurfaceFlinger moves and crops the hardware layer, so a
+  zoomed picture keeps the same colours. The controls are SIBLINGS, never
+  parents, of the player view.
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:keepScreenOn="true">
+
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/player_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        app:surface_type="surface_view"
+        app:use_controller="false"
+        app:shutter_background_color="#000000"
+        app:keep_content_on_player_reset="true" />
+
+    <!-- Gestures land here; full-screen, transparent, never transformed. -->
+    <View
+        android:id="@+id/touch"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <ProgressBar
+        android:id="@+id/loading"
+        style="?android:attr/progressBarStyleLarge"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
+        android:layout_gravity="center"
+        android:indeterminateTint="#FFFFFF"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/indicator"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_pill"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="10dp"
+        android:textColor="#FFFFFF"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <!-- ===================== controls ===================== -->
+    <FrameLayout
+        android:id="@+id/controls"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="120dp"
+            android:background="@drawable/bg_top_scrim" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="150dp"
+            android:layout_gravity="bottom"
+            android:background="@drawable/bg_bottom_scrim" />
+
+        <LinearLayout
+            android:id="@+id/top_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingTop="8dp">
+
+            <ImageButton
+                android:id="@+id/btn_back"
+                style="@style/PlayerIcon"
+                android:contentDescription="Back"
+                android:src="@drawable/ic_back" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingHorizontal="8dp">
+
+                <TextView
+                    android:id="@+id/title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="#FFFFFF"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/subtitle_text"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="#CCFFFFFF"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <HorizontalScrollView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/top_actions"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView android:id="@+id/btn_audio" style="@style/PlayerText" android:text="Audio" />
+                    <TextView android:id="@+id/btn_subs" style="@style/PlayerText" android:text="Subtitles" />
+                    <TextView android:id="@+id/btn_quality" style="@style/PlayerText" android:text="Quality" />
+                    <TextView android:id="@+id/btn_speed" style="@style/PlayerText" android:text="1.0×" />
+                    <LinearLayout
+                        android:id="@+id/panel_buttons"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal" />
+                    <ImageButton
+                        android:id="@+id/btn_pip"
+                        style="@style/PlayerIcon"
+                        android:contentDescription="Picture in picture"
+                        android:src="@drawable/ic_pip" />
+                    <ImageButton
+                        android:id="@+id/btn_more"
+                        style="@style/PlayerIcon"
+                        android:contentDescription="More"
+                        android:src="@drawable/ic_more" />
+                </LinearLayout>
+            </HorizontalScrollView>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/chips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="64dp"
+            android:layout_marginTop="58dp"
+            android:orientation="horizontal" />
+
+        <LinearLayout
+            android:id="@+id/center"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageButton android:id="@+id/btn_prev" style="@style/PlayerBig" android:contentDescription="Previous file" android:src="@drawable/ic_prev" />
+            <ImageButton android:id="@+id/btn_rew" style="@style/PlayerBig" android:contentDescription="Back" android:src="@drawable/ic_rew" />
+            <ImageButton android:id="@+id/btn_play" style="@style/PlayerBig" android:layout_width="84dp" android:layout_height="84dp" android:contentDescription="Play or pause" android:src="@drawable/ic_pause" />
+            <ImageButton android:id="@+id/btn_ff" style="@style/PlayerBig" android:contentDescription="Forward" android:src="@drawable/ic_ff" />
+            <ImageButton android:id="@+id/btn_next" style="@style/PlayerBig" android:contentDescription="Next file" android:src="@drawable/ic_next" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/bottom_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:orientation="vertical"
+            android:paddingHorizontal="16dp"
+            android:paddingBottom="12dp">
+
+            <TextView
+                android:id="@+id/resume_chip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:background="@drawable/bg_pill"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="8dp"
+                android:textColor="#FFFFFF"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/elapsed"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="56dp"
+                    android:fontFeatureSettings="tnum"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp" />
+
+                <SeekBar
+                    android:id="@+id/seek"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:max="1000"
+                    android:progressTint="#f59e0b"
+                    android:secondaryProgressTint="#66FFFFFF"
+                    android:thumbTint="#f59e0b" />
+
+                <TextView
+                    android:id="@+id/total"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="56dp"
+                    android:gravity="end"
+                    android:fontFeatureSettings="tnum"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageButton android:id="@+id/btn_lock" style="@style/PlayerIcon" android:contentDescription="Lock controls" android:src="@drawable/ic_lock" />
+                <ImageButton android:id="@+id/btn_rotate" style="@style/PlayerIcon" android:contentDescription="Rotation" android:src="@drawable/ic_rotate" />
+                <TextView android:id="@+id/btn_aspect" style="@style/PlayerText" android:text="Fit" />
+                <TextView android:id="@+id/btn_route" style="@style/PlayerText" android:text="Via server" />
+                <TextView android:id="@+id/part_label" style="@style/PlayerText" android:clickable="false" android:background="@null" />
+                <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+                <TextView android:id="@+id/btn_live" style="@style/PlayerText" android:text="● LIVE" android:visibility="gone" />
+                <TextView android:id="@+id/btn_download" style="@style/PlayerText" android:text="Download" android:visibility="gone" />
+                <TextView android:id="@+id/btn_external" style="@style/PlayerText" android:text="Open in…" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+    <ImageButton
+        android:id="@+id/btn_unlock"
+        style="@style/PlayerIcon"
+        android:layout_gravity="start|center_vertical"
+        android:layout_marginStart="24dp"
+        android:background="@drawable/bg_pill"
+        android:contentDescription="Unlock"
+        android:src="@drawable/ic_lock"
+        android:visibility="gone" />
+</FrameLayout>
