@@ -20,9 +20,9 @@ jobs:
         env:
             HAS_SIGNING_KEY: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' }}
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
 
-            - uses: actions/setup-java@v4
+            - uses: actions/setup-java@v6
               with:
                   distribution: temurin
                   java-version: "21"
@@ -33,7 +33,7 @@ jobs:
             # Keeps between runs: the Gradle distribution, downloaded libraries
             # and the build cache (gradle.properties: org.gradle.caching).
             # Only main writes the cache; pull requests read it.
-            - uses: gradle/actions/setup-gradle@v4
+            - uses: gradle/actions/setup-gradle@v6
               with:
                   cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
@@ -60,7 +60,7 @@ jobs:
                   echo "version=$version" >> "$GITHUB_OUTPUT"
                   echo "file=aasmaan-media-$version$suffix.apk" >> "$GITHUB_OUTPUT"
 
-            - uses: actions/upload-artifact@v4
+            - uses: actions/upload-artifact@v7
               with:
                   name: aasmaan-media-apk
                   path: ${{ steps.apk.outputs.file }}
