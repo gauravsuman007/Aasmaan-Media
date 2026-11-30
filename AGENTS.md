@@ -225,6 +225,8 @@ an orientation.
   blocked. Its one way out is `__aasmaanFetch` -> `PublicNet`: public
   addresses only, no cookies, none of the app's headers. The contract is
   versioned (`BRIDGE`).
+- That WebView is never attached to a window, so `view.post` on it never runs
+  (0.8.0: every lookup timed out). Reply through a main-looper `Handler`.
 - The resolved link's headers go on EVERY player request. That is all the
   relay's playlist rewriting was for in a native player.
 - Video route "auto" means direct for web links even on the home network,

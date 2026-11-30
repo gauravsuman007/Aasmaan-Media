@@ -1,6 +1,8 @@
 package dev.mux.shell.direct
 
 import android.annotation.SuppressLint
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import android.util.Log
 import android.webkit.JavascriptInterface
@@ -69,12 +71,18 @@ class ScraperRuntime(private val app: App) {
     private var loaded: String? = null
     private val results = ConcurrentHashMap<Int, CompletableDeferred<String>>()
     private val tokens = AtomicInteger()
+    /** NOT `view.post`: a view that is never on screen holds those back for ever. */
+    private val main = Handler(Looper.getMainLooper())
 
     /** A direct route for [link], or why there is none. Never throws, apart from cancellation. */
     suspend fun lookup(link: WebLink, duration: Double?): DirectLookup {
+        val started = System.currentTimeMillis()
         return try {
-            withTimeout(TIMEOUT_MS) { resolve(link, duration) }
+            withTimeout(TIMEOUT_MS) { resolve(link, duration) }.also {
+                Log.i(TAG, "${link.scraper}: ${it.route?.label ?: it.reason} after ${System.currentTimeMillis() - started} ms")
+            }
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            Log.w(TAG, "${link.scraper}: no answer after $TIMEOUT_MS ms")
             DirectLookup(reason = "the source did not answer in time")
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -207,7 +215,7 @@ class ScraperRuntime(private val app: App) {
         fun fetch(id: Int, json: String) {
             fun reply(answer: JSONObject) {
                 val script = "__aasmaanDone($id, ${JSONObject.quote(answer.toString())})"
-                view.post { if (web === view) view.evaluateJavascript(script, null) }
+                main.post { if (web === view) view.evaluateJavascript(script, null) }
             }
             fun failed(why: String?) =
                 reply(JSONObject().put("status", 0).put("url", "").put("headers", JSONArray()).put("body", "").put("error", why ?: "failed"))
@@ -259,7 +267,7 @@ class ScraperRuntime(private val app: App) {
     private companion object {
         const val TAG = "ScraperRuntime"
         const val BRIDGE = 1
-        const val TIMEOUT_MS = 30_000L
+        const val TIMEOUT_MS = 45_000L
         const val MAX_BODY = 12L * 1024 * 1024
         const val PAGE = "<!doctype html><script>" +
             "(() => { const waiting = new Map(); let n = 0;" +
