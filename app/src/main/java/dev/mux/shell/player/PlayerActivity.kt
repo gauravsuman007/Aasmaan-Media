@@ -46,6 +46,7 @@ import dev.mux.shell.direct.WebLink
 import dev.mux.shell.direct.WebLinks
 import dev.mux.shell.DownloadState
 import dev.mux.shell.download.LocalPlayback
+import dev.mux.shell.download.LivePlaylist
 import dev.mux.shell.MuxJson
 import dev.mux.shell.net.MuxHttp
 import androidx.lifecycle.lifecycleScope
@@ -503,7 +504,8 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
 
     /** Set while the title is a download still arriving. */
     private fun growingId(): String? =
-        req.parts.firstOrNull { it.url.startsWith("${GrowingFileDataSource.SCHEME}:") }?.let { android.net.Uri.parse(it.url).host }
+        req.parts.firstOrNull { it.url.startsWith("${GrowingFileDataSource.SCHEME}:") || it.url.startsWith("${LivePlaylist.SCHEME}:") }
+            ?.let { android.net.Uri.parse(it.url).host }
 
     private var waitingShown = false
 
@@ -907,7 +909,8 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
         "server" -> false
         "direct" -> true
         // A web link through the server is relayed (and tunnelled) even at home.
-        else -> webLink() != null || app.http.isRemote()
+        // A route the app marks preferred (a cached debrid link) is taken too.
+        else -> webLink() != null || req.routes.any { it.id == "direct" && it.preferred } || app.http.isRemote()
     }
 
     /** The current title, when it is a web link this phone can try to resolve itself. */
@@ -918,7 +921,8 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
         !lookedUp && (webLink() != null || (req.directResolve != null && req.routes.none { it.id == "direct" }))
 
     private fun isLocal(url: String) =
-        url.startsWith("content://") || url.startsWith("file://") || url.startsWith("${GrowingFileDataSource.SCHEME}:")
+        url.startsWith("content://") || url.startsWith("file://") ||
+            url.startsWith("${GrowingFileDataSource.SCHEME}:") || url.startsWith("${LivePlaylist.SCHEME}:")
 
     private fun pickRoute(): String? = req.routes.firstOrNull { it.id == "direct" }?.id?.takeIf { wantDirect() }
 

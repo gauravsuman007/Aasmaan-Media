@@ -105,6 +105,16 @@ class DownloadStore(private val context: Context) {
         }
         publish()
         found.values.toList().forEach { runCatching { recoverOrphans(it) } }
+        found.keys.toList().forEach { discardJoined(it) }
+    }
+
+    /** A finished streaming download no longer needs the segments it was joined from. */
+    fun discardJoined(id: String) {
+        val e = get(id) ?: return
+        if (e.meta.state != DownloadState.DONE || LiveReaders.holds(id) || e.meta.parts.none { it.segmented }) return
+        val dir = dirOf(e) ?: return
+        runCatching { HlsDownload.discard(dir) }
+        update(id) { m -> m.copy(parts = m.parts.map { it.copy(segmented = false) }) }
     }
 
     private fun read(f: DocumentFile): DownloadMeta? = runCatching {

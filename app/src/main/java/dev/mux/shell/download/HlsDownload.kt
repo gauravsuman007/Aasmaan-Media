@@ -23,7 +23,18 @@ import javax.crypto.spec.SecretKeySpec
 class HlsDownload(private val app: App, private val dir: DocumentFile, private val name: String) {
 
     @Serializable
-    data class State(val segments: Int, val height: Int, val done: Int, val bytes: Long, val fragmented: Boolean)
+    data class State(
+        val segments: Int,
+        val height: Int,
+        val done: Int,
+        val bytes: Long,
+        val fragmented: Boolean,
+        /** For playing it as it arrives: each segment's length, where each saved one ends, the header's size. */
+        val seconds: List<Double> = emptyList(),
+        val jumps: List<Int> = emptyList(),
+        val header: Long = 0,
+        val ends: List<Long> = emptyList(),
+    )
 
     class Result(val file: DocumentFile, val seconds: Double, val fragmented: Boolean)
 
@@ -35,10 +46,7 @@ class HlsDownload(private val app: App, private val dir: DocumentFile, private v
 
     fun started(): Boolean = (state()?.done ?: 0) > 0
 
-    private fun state(): State? = runCatching {
-        val file = dir.findFile(stateName) ?: return null
-        app.contentResolver.openInputStream(file.uri)!!.use { MuxJson.decodeFromString(State.serializer(), it.readBytes().decodeToString()) }
-    }.getOrNull()
+    private fun state(): State? = readState(app, dir.findFile(stateName))
 
     private fun save(state: State) {
         val file = Storage.fileIn(dir, stateName, "application/octet-stream")
@@ -60,8 +68,11 @@ class HlsDownload(private val app: App, private val dir: DocumentFile, private v
         }
     }
 
-    /** [progress] gets bytes written, the expected size, and bytes per second. */
-    suspend fun run(url: String, headers: Map<String, String>, progress: suspend (Long, Long, Long) -> Unit): Result = coroutineScope {
+    /**
+     * [playable] is called once there is something to play; [progress] gets
+     * bytes written, the expected size, and bytes per second.
+     */
+    suspend fun run(url: String, headers: Map<String, String>, playable: (seconds: Double) -> Unit = {}, progress: suspend (Long, Long, Long) -> Unit): Result = coroutineScope {
         var (body, at) = fetch(url, headers)
         var text = body.decodeToString()
         if (!Hls.isPlaylist(text)) throw IOException("the source did not answer with a video playlist")
@@ -87,6 +98,11 @@ class HlsDownload(private val app: App, private val dir: DocumentFile, private v
             app.contentResolver.openOutputStream(file.uri, "wt")!!.close()
             have = State(media.segments.size, height, 0, 0, media.init != null)
         }
+        val lengths = media.segments.map { it.seconds }
+        val jumps = media.segments.indices.filter { media.segments[it].jump }
+        var header = have.header
+        val ends = ArrayList(have.ends.take(have.done))
+        if (have.done > 0) playable(total)
         val target = file!!
         // A segment cut off by a pause is dropped and fetched again.
         if (target.length() != have.bytes) {
@@ -119,6 +135,7 @@ class HlsDownload(private val app: App, private val dir: DocumentFile, private v
                 val bytes = fetch(it, headers).first
                 out.write(bytes)
                 written += bytes.size
+                header = bytes.size.toLong()
             }
             // A few at a time, written in order.
             for (group in media.segments.drop(done).chunked(PARALLEL)) {
@@ -132,7 +149,9 @@ class HlsDownload(private val app: App, private val dir: DocumentFile, private v
                     written += data.size
                     secondsDone += s.seconds
                     done++
-                    save(State(media.segments.size, height, done, written, media.init != null))
+                    ends.add(written)
+                    save(State(media.segments.size, height, done, written, media.init != null, lengths, jumps, header, ends))
+                    if (done == minOf(PARALLEL, media.segments.size)) playable(total)
                 }
                 val now = System.currentTimeMillis()
                 if (now - lastTick > 1000) {
@@ -163,6 +182,18 @@ class HlsDownload(private val app: App, private val dir: DocumentFile, private v
 
     companion object {
         const val SUFFIX = ".hls"
+        const val STATE_SUFFIX = "$SUFFIX.json"
+
+        /** Null when missing, or caught half-written: ask again. */
+        fun readState(app: App, file: DocumentFile?): State? = runCatching {
+            app.contentResolver.openInputStream(file!!.uri)!!.use { MuxJson.decodeFromString(State.serializer(), it.readBytes().decodeToString()) }
+        }.getOrNull()
+
+        /** The joined segments and their record, once nothing is reading them. */
+        fun discard(dir: DocumentFile) {
+            dir.listFiles().filter { it.name?.endsWith(SUFFIX) == true || it.name?.endsWith(STATE_SUFFIX) == true }.forEach { it.delete() }
+        }
+
         private const val PARALLEL = 4
     }
 }

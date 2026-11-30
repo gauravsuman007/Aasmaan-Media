@@ -227,7 +227,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 if (part == null) found.reason?.let { notes.add(it) }
                 part?.let { Way(it.url, it.headers, "Direct · ${found.route.label}", it.mime?.contains("mpegurl")) }
             }
-            source.direct != null && DirectSource.wanted(app) ->
+            source.direct != null && (source.direct.preferred || DirectSource.wanted(app)) ->
                 Way(source.direct.url, source.direct.headers, "Direct · ${source.direct.label ?: source.label}", null)
             else -> null
         }
@@ -326,7 +326,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val title = entry.meta.request.title
         var framed = false
         var recorded = 0L
-        val joined = hls.run(way.url, way.headers) { done, expected, rate ->
+        // From here the player can start on it.
+        fun playable(seconds: Double) {
+            store.update(id) { m -> m.copy(parts = m.parts.map { it.copy(segmented = true, duration = seconds) }) }
+        }
+        val joined = hls.run(way.url, way.headers, ::playable) { done, expected, rate ->
             val live = Live(done, expected, rate)
             store.live.value = store.live.value + (id to live)
             // Kept now and then so a paused download still shows how far it got.
@@ -358,8 +362,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
         temporary.delete()
         val size = dir.findFile(finalName)?.length() ?: 0L
-        hls.cleanUp()
         finish(entry, dir, finalName, size, joined.seconds)
+        // A player part-way through the arriving copy goes on reading it.
+        store.discardJoined(id)
     }
 
     private fun finish(entry: DownloadStore.Entry, dir: DocumentFile, name: String, size: Long, seconds: Double?) {
@@ -367,7 +372,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         store.update(id) { m ->
             m.copy(
                 state = DownloadState.DONE, error = null, doneAt = System.currentTimeMillis(), pinned = null,
-                parts = listOf(LocalPart(name, size, seconds ?: m.parts.firstOrNull()?.duration, true, null)),
+                parts = listOf(LocalPart(name, size, seconds ?: m.parts.firstOrNull()?.duration, true, null, m.parts.firstOrNull()?.segmented == true)),
                 bytesDone = size, bytesTotal = size,
             )
         }

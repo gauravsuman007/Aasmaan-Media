@@ -13,6 +13,7 @@ import androidx.media3.datasource.DataSpec
 import dev.mux.shell.DownloadState
 import dev.mux.shell.app
 import dev.mux.shell.download.DownloadStore
+import dev.mux.shell.download.LivePlaylist
 import dev.mux.shell.download.Storage
 import java.io.FileInputStream
 import java.io.IOException
@@ -170,7 +171,11 @@ class GrowingFileDataSource(private val context: Context) : BaseDataSource(false
             }
 
             override fun open(dataSpec: DataSpec): Long {
-                val source = if (dataSpec.uri.scheme == SCHEME) GrowingFileDataSource(context) else other.createDataSource()
+                val source = when (dataSpec.uri.scheme) {
+                    SCHEME -> GrowingFileDataSource(context)
+                    LivePlaylist.SCHEME -> SegmentDataSource(context)
+                    else -> other.createDataSource()
+                }
                 listeners.forEach(source::addTransferListener)
                 active = source
                 return source.open(dataSpec)

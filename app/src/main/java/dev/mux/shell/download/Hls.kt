@@ -12,7 +12,7 @@ object Hls {
     data class Key(val url: String, val iv: ByteArray?)
 
     /** [sequence] is the segment's media sequence number: the default AES IV. */
-    data class Segment(val url: String, val seconds: Double, val key: Key?, val sequence: Long)
+    data class Segment(val url: String, val seconds: Double, val key: Key?, val sequence: Long, val jump: Boolean = false)
 
     data class Media(val init: String?, val segments: List<Segment>) {
         val seconds get() = segments.sumOf { it.seconds }
@@ -53,11 +53,13 @@ object Hls {
         var seconds = 0.0
         var key: Key? = null
         var init: String? = null
+        var jump = false
         val segments = ArrayList<Segment>()
         for (line in text.lines().map { it.trim() }) {
             when {
                 line.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> sequence = line.substringAfter(':').toLongOrNull() ?: 0L
                 line.startsWith("#EXTINF:") -> seconds = line.substringAfter(':').substringBefore(',').toDoubleOrNull() ?: 0.0
+                line == "#EXT-X-DISCONTINUITY" -> jump = true
                 line.startsWith("#EXT-X-BYTERANGE") -> throw Unsupported("this playlist format cannot be saved yet")
                 line.startsWith("#EXT-X-KEY:") -> {
                     val a = attributes(line)
@@ -75,7 +77,8 @@ object Hls {
                     init = next
                 }
                 line.isNotEmpty() && !line.startsWith("#") -> {
-                    segments.add(Segment(join(base, line), seconds, key, sequence++))
+                    segments.add(Segment(join(base, line), seconds, key, sequence++, jump))
+                    jump = false
                     seconds = 0.0
                 }
             }

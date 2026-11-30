@@ -47,7 +47,13 @@ data class ResolvedPart(
 )
 
 @Serializable
-data class DirectRef(val url: String, val headers: Map<String, String> = emptyMap(), val label: String? = null)
+data class DirectRef(
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val label: String? = null,
+    /** Take it even where "auto" would stay with the server (a cached debrid link). */
+    val preferred: Boolean = false,
+)
 
 @Serializable
 data class ResolveResponse(
@@ -141,6 +147,8 @@ data class LocalPart(
     val done: Boolean = false,
     /** Where the separately fetched end of the file (`<name>.tail`) begins. */
     val tailStart: Long? = null,
+    /** A streaming download with enough saved to start playing as it arrives. */
+    val segmented: Boolean = false,
 )
 
 @Serializable
@@ -179,6 +187,8 @@ data class RouteOption(
     val parts: List<PlayPart>,
     /** Shown beside the label, e.g. "skips the VPN". */
     val note: String? = null,
+    /** "Auto" takes this route even on the home network. */
+    val preferred: Boolean = false,
 )
 
 @Serializable

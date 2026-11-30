@@ -246,8 +246,12 @@ an orientation.
 - `HlsDownload` joins a playlist's segments into `<name>.hls` (AES-128 is
   decrypted; copy protection, live and separate audio are refused), then
   `Remux` copies them into an MP4. Joined fMP4 can't be sought, which is why
-  the MP4 step exists. If it fails, the joined file is kept. A playlist
-  download can't be played until it's complete.
+  the MP4 step exists. If it fails, the joined file is kept. It plays
+  while arriving as `muxhls://`: `SegmentDataSource` serves a VOD playlist over
+  the saved segments and waits for the rest. The player HOLDS those files
+  (`LiveReaders`); they're discarded once it lets go.
+- A route or `DirectRef` marked `preferred` (stremio-tv: cached debrid) is
+  taken by "auto" even on the home network.
 - Poster status is `PosterBar` and `BADGE_SCRIPT`: a bar at the bottom, with
   the percentage or "On this device" above it. A group (programme, season) is
   the AVERAGE of its files (`Sources.status`), because queued files have no

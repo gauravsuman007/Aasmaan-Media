@@ -25,6 +25,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import dev.mux.shell.PlayRequest
 import dev.mux.shell.app
+import dev.mux.shell.download.LivePlaylist
+import dev.mux.shell.download.LiveReaders
 
 /**
  * The one ExoPlayer, process-wide, so the activity, PiP and the background
@@ -61,6 +63,7 @@ object PlayerEngine {
     val current: ExoPlayer? get() = exo
 
     private fun build(ctx: Context): ExoPlayer {
+        onReleased = { id -> Thread { ctx.app.downloads.discardJoined(id) }.start() }
         val prefs = ctx.app.prefs
         val http = OkHttpDataSource.Factory(ctx.app.http.client).also { f ->
             f.setDefaultRequestProperties(emptyMap())
@@ -149,6 +152,8 @@ object PlayerEngine {
     fun items(r: PlayRequest, override: String? = null): List<MediaItem> {
         clearKeys = r.clearKeys
         headers = r.headers
+        // Segments being played from stay on disk, even once the MP4 is made.
+        hold(r.downloadId?.takeIf { id -> r.parts.any { it.url.startsWith("${LivePlaylist.SCHEME}:") && Uri.parse(it.url).host == id } })
         val parts = if (override != null) listOf(r.parts.first().copy(url = override)) else r.parts
         partHeaders = parts.firstOrNull()?.headers.orEmpty()
         return parts.mapIndexed { i, part ->
@@ -201,7 +206,17 @@ object PlayerEngine {
         else -> MimeTypes.TEXT_VTT
     }
 
+    private fun hold(id: String?) {
+        val before = LiveReaders.held
+        LiveReaders.held = id
+        if (before != null && before != id) released(before)
+    }
+
+    private var onReleased: (String) -> Unit = {}
+    private fun released(id: String) = onReleased(id)
+
     fun release() {
+        hold(null)
         loudness?.release()
         loudness = null
         exo?.release()

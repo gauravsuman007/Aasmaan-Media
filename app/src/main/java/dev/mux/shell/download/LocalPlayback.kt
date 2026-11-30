@@ -12,7 +12,7 @@ object LocalPlayback {
 
     /** Whether there is anything to start on. */
     fun playable(e: DownloadStore.Entry): Boolean =
-        e.meta.state == DownloadState.DONE || (e.meta.parts.firstOrNull()?.size ?: 0L) > 0L
+        e.meta.state == DownloadState.DONE || (e.meta.parts.firstOrNull()?.size ?: 0L) > 0L || e.meta.parts.firstOrNull()?.segmented == true
 
     /** Where a source came from, for the tag that tells copies apart. */
     fun originOf(e: DownloadStore.Entry): String =
@@ -53,6 +53,8 @@ object LocalPlayback {
             val title = p.filename.substringBeforeLast('.')
             when {
                 finished != null -> PlayPart(finished.uri.toString(), p.duration, title)
+                // A streaming source still coming: its own playlist over what is saved.
+                !done && p.segmented -> PlayPart(LivePlaylist.uri(e.meta.id), p.duration, title, "application/vnd.apple.mpegurl")
                 // Still coming: read it as it grows.
                 !done -> PlayPart(GrowingFileDataSource.uri(e.meta.id, i), p.duration, title)
                 else -> null

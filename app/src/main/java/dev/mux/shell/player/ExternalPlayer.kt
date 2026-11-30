@@ -29,6 +29,12 @@ object ExternalPlayer {
 
     fun open(context: Context, r: PlayRequest, positionSec: Double? = null) {
         if (r.parts.isEmpty()) return
+        // An arriving download is only readable by our own player.
+        if (r.parts.any { it.url.startsWith("${GrowingFileDataSource.SCHEME}:") || it.url.startsWith("${dev.mux.shell.download.LivePlaylist.SCHEME}:") }) {
+            Toast.makeText(context, "Another player can open this once the download has finished", Toast.LENGTH_LONG).show()
+            PlayerActivity.start(context, r)
+            return
+        }
         // Behind Basic auth the other app needs the password too: in the URL for
         // players that take user:pass@host, and as a header for MX below.
         val uris = r.parts.map { toShareable(context, context.app.http.withUserInfo(it.url)) }
