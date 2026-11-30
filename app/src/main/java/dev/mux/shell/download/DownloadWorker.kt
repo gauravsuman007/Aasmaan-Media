@@ -18,6 +18,10 @@ import dev.mux.shell.LocalSubtitle
 import dev.mux.shell.MuxJson
 import dev.mux.shell.R
 import dev.mux.shell.ResolveResponse
+import dev.mux.shell.ResolvedPart
+import dev.mux.shell.direct.WebLinks
+import androidx.documentfile.provider.DocumentFile
+import java.io.File
 import dev.mux.shell.app
 import dev.mux.shell.net.MuxHttp
 import dev.mux.shell.player.GrowingFileDataSource
@@ -85,6 +89,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (resolved.parts.isEmpty()) throw Fatal("Nothing to download")
 
         coroutineContext.ensureActive()
+        if (resolved.parts.size == 1 && resolved.parts[0].label != null) {
+            fromSources(entry, resolved)
+            return
+        }
         // DIFFERENT FILES THAN THE ONES ALREADY HERE: another source. This
         // download keeps its own; the new ones are downloaded separately.
         val here = store.dirOf(entry)
@@ -198,6 +206,173 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         store.update(id) { it.copy(state = DownloadState.DONE, subtitles = subs, doneAt = System.currentTimeMillis(), bytesDone = before, bytesTotal = before, error = null) }
         store.live.value = store.live.value - id
         done(req.title)
+    }
+
+    // ---- one file, several places it could come from --------------------------
+
+    /** One way to fetch one source. */
+    private class Way(val url: String, val headers: Map<String, String>, val route: String, val playlist: Boolean?)
+
+    /** Direct first where the Video route setting allows, then through the server. */
+    private suspend fun waysFor(source: ResolvedPart, notes: MutableList<String>): List<Way> {
+        val app = applicationContext.app
+        val server = Way(source.url, source.headers, "Via server", null)
+        val web = WebLinks.parse(http.absolute(source.url))
+        val direct = when {
+            app.prefs.routeMode == "server" -> null
+            // A web link goes direct even at home: the server only relays it.
+            web != null -> {
+                val found = app.scrapers.lookup(web, null)
+                val part = found.route?.parts?.firstOrNull()
+                if (part == null) found.reason?.let { notes.add(it) }
+                part?.let { Way(it.url, it.headers, "Direct · ${found.route.label}", it.mime?.contains("mpegurl")) }
+            }
+            source.direct != null && DirectSource.wanted(app) ->
+                Way(source.direct.url, source.direct.headers, "Direct · ${source.direct.label ?: source.label}", null)
+            else -> null
+        }
+        return listOfNotNull(direct, server)
+    }
+
+    /** Whether the address answers with a playlist; throws when it does not answer. */
+    private fun looksLikePlaylist(way: Way): Boolean {
+        if (way.playlist == true) return true
+        val request = Request.Builder().url(http.absolute(way.url)).header("Range", "bytes=0-15")
+        way.headers.forEach { (k, v) -> request.header(k, v) }
+        http.client.newCall(request.build()).execute().use { r ->
+            if (http.isMuxUrl(r.request.url.toString()) && (r.code == 401 || MuxHttp.looksLikeLoginPage(r))) throw LoginRequired()
+            if (!r.isSuccessful) throw IOException("the source answered ${r.code}")
+            val head = ByteArray(16)
+            var n = 0
+            val input = r.body.byteStream()
+            while (n < head.size) {
+                val read = input.read(head, n, head.size - n)
+                if (read < 0) break
+                n += read
+            }
+            val type = r.header("Content-Type").orEmpty().lowercase()
+            if (type.startsWith("text/html")) throw IOException("the source answered with a web page")
+            return "mpegurl" in type || Hls.isPlaylist(String(head, 0, n))
+        }
+    }
+
+    private suspend fun fromSources(entry: DownloadStore.Entry, resolved: ResolveResponse) {
+        val dir = Storage.mkdirs(Storage.root(applicationContext), entry.path)
+        Storage.hide(dir)
+        val kept = entry.meta.parts.firstOrNull()?.let { part ->
+            (dir.findFile(part.filename)?.length() ?: 0L) > 0 || HlsDownload(applicationContext.app, dir, part.filename).started()
+        } == true
+        // With bytes here, only the source they came from may add to them.
+        val pinned = entry.meta.pinned?.takeIf { kept }
+        val candidates = if (pinned != null) listOf(pinned) else resolved.parts + resolved.alternates
+        val notes = ArrayList<String>()
+        var last: Exception = IOException("no source answered")
+
+        runCatching { Enricher.enrich(applicationContext.app, id) }
+
+        for (source in candidates) {
+            val name = if (pinned != null) entry.meta.parts[0].filename else Storage.clean(source.filename)
+            val hls = HlsDownload(applicationContext.app, dir, name)
+            for (way in waysFor(source, notes)) {
+                coroutineContext.ensureActive()
+                try {
+                    val playlist = hls.started() || looksLikePlaylist(way)
+                    store.update(id) { m ->
+                        val old = m.parts.firstOrNull()?.takeIf { it.filename == name }
+                        m.copy(
+                            state = DownloadState.DOWNLOADING, error = null, pinned = source,
+                            origin = source.label, release = source.release ?: m.release,
+                            route = way.route, routeNote = notes.lastOrNull().takeIf { way.route == "Via server" },
+                            parts = listOf(old ?: LocalPart(name, null, null, false, null)),
+                        )
+                    }
+                    if (playlist) savePlaylist(entry, dir, name, hls, way) else saveFile(entry, dir, name, way)
+                    return
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: LoginRequired) {
+                    throw e
+                } catch (e: HlsDownload.Mismatch) {
+                    // The other way may still serve the same version.
+                    last = Fatal(e.message ?: "the source changed")
+                    notes.add(e.message ?: "the source changed")
+                } catch (e: Exception) {
+                    coroutineContext.ensureActive()
+                    last = e
+                    notes.add("${source.label}: ${e.message ?: "failed"}")
+                }
+            }
+            // Part of this one is here: wait and carry on with it rather than start another.
+            val begun = hls.started() || (dir.findFile(name)?.length() ?: 0L) > 0
+            if (begun) break
+            // Nothing arrived: leave no empty files behind for the next source.
+            hls.cleanUp()
+            dir.findFile(name)?.delete()
+        }
+        if (last is Hls.Unsupported) throw Fatal(last.message ?: "this source cannot be saved")
+        throw last
+    }
+
+    private suspend fun saveFile(entry: DownloadStore.Entry, dir: DocumentFile, name: String, way: Way) {
+        val file = Storage.fileIn(dir, name, Storage.mimeFor(name))
+        runCatching { prepareForPlayback(way.url, way.headers, dir, name, 0) }
+        val expected = store.get(id)?.meta?.parts?.firstOrNull()?.size
+        val size = transfer(way.url, way.headers, file, expected, 0, expected ?: 0, entry.meta.request.title, 0, 1)
+        finish(entry, dir, name, size, null)
+        dir.findFile(name + GrowingFileDataSource.TAIL_SUFFIX)?.delete()
+    }
+
+    private suspend fun savePlaylist(entry: DownloadStore.Entry, dir: DocumentFile, name: String, hls: HlsDownload, way: Way) {
+        val title = entry.meta.request.title
+        var framed = false
+        var recorded = 0L
+        val joined = hls.run(way.url, way.headers) { done, expected, rate ->
+            val live = Live(done, expected, rate)
+            store.live.value = store.live.value + (id to live)
+            // Kept now and then so a paused download still shows how far it got.
+            if (System.currentTimeMillis() - recorded > 5000) {
+                recorded = System.currentTimeMillis()
+                store.update(id) { it.copy(bytesDone = done, bytesTotal = expected) }
+            }
+            if (!framed && done > 24_000_000) framed = true
+            safeForeground(foreground(title, done, expected, live.speed()))
+        }
+
+        safeForeground(foreground("Finishing $title", 0, 0))
+        val temporary = File(applicationContext.cacheDir, "remux-$id.mp4")
+        temporary.delete()
+        var finalName = name
+        var failed = Remux.toMp4(applicationContext, joined.file.uri, temporary)
+        if (failed == null && temporary.length() > 0) {
+            val out = Storage.fileIn(dir, name, Storage.mimeFor(name))
+            applicationContext.contentResolver.openOutputStream(out.uri, "wt")!!.use { sink -> temporary.inputStream().use { it.copyTo(sink) } }
+        } else {
+            // Kept as the joined segments: it plays, though joined MP4 pieces cannot be sought.
+            failed = failed ?: "nothing was written"
+            android.util.Log.w("DownloadWorker", "remux failed: $failed")
+            finalName = name.substringBeforeLast('.') + if (joined.fragmented) ".m4v" else ".ts"
+            val out = Storage.fileIn(dir, finalName, Storage.mimeFor(finalName))
+            applicationContext.contentResolver.openOutputStream(out.uri, "wt")!!.use { sink ->
+                applicationContext.contentResolver.openInputStream(joined.file.uri)!!.use { it.copyTo(sink) }
+            }
+        }
+        temporary.delete()
+        val size = dir.findFile(finalName)?.length() ?: 0L
+        hls.cleanUp()
+        finish(entry, dir, finalName, size, joined.seconds)
+    }
+
+    private fun finish(entry: DownloadStore.Entry, dir: DocumentFile, name: String, size: Long, seconds: Double?) {
+        runCatching { Enricher.posterFromVideo(applicationContext.app, id) }
+        store.update(id) { m ->
+            m.copy(
+                state = DownloadState.DONE, error = null, doneAt = System.currentTimeMillis(), pinned = null,
+                parts = listOf(LocalPart(name, size, seconds ?: m.parts.firstOrNull()?.duration, true, null)),
+                bytesDone = size, bytesTotal = size,
+            )
+        }
+        store.live.value = store.live.value - id
+        done(entry.meta.request.title)
     }
 
     private fun resolve(url: String): ResolveResponse {

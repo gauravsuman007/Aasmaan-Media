@@ -201,7 +201,7 @@ class MuxNativeBridge(private val activity: MainActivity) {
 
     /** The title page being shown, mount prefix removed. */
     private fun currentPage(): String? =
-        activity.currentUrl?.toHttpUrlOrNull()?.encodedPath?.replace(Regex("^/app/[\\w-]+"), "")?.takeIf { it.startsWith("/details/") }
+        dev.mux.shell.download.Sources.titlePage(activity.currentUrl?.toHttpUrlOrNull()?.encodedPath)
 
     /**
      * Play the copy on this phone, asking which when there are several. False
@@ -262,26 +262,34 @@ class MuxNativeBridge(private val activity: MainActivity) {
     fun playLocal(appSlug: String, key: String, startAt: Double): Boolean =
         allowed() && appOk(appSlug) && playCopies(appSlug, key, startAt.takeIf { it >= 0 }, app.manifests.get(appSlug)?.progress)
 
-    /** What the injected badge script draws: each download and the pages that are it. */
+    /**
+     * What the injected badge script draws: a status for each poster. A poster
+     * is found by the page it links to, or by a download key it is marked with.
+     * Several sources of one film are as done as the best of them; a
+     * programme's episodes count together.
+     */
     @JavascriptInterface
     fun badges(): String {
         if (!allowed()) return "[]"
         val caller = callerApp()
         val live = app.downloads.live.value
+        val mine = app.downloads.all.value.filter { (caller == null || it.meta.request.app == caller) && !(it.meta.superseded && it.meta.state != dev.mux.shell.DownloadState.DONE) }
+        fun badge(files: List<dev.mux.shell.download.DownloadStore.Entry>, pages: Collection<String>, key: String?) = buildJsonObject {
+            val status = dev.mux.shell.download.Sources.status(files.map { app.downloads.progressOf(it, live[it.meta.id]) })
+            put("done", status.complete)
+            put("fraction", status.fraction)
+            put("label", status.label)
+            put("pages", buildJsonArray { pages.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
+            key?.let { put("key", it) }
+        }
         return buildJsonArray {
-            app.downloads.titles(app.downloads.all.value.filter { caller == null || it.meta.request.app == caller }).forEach { group ->
-                val complete = group.any { it.meta.state == dev.mux.shell.DownloadState.DONE }
-                val moving = group.firstOrNull { it.meta.state != dev.mux.shell.DownloadState.DONE && !it.meta.superseded } ?: group.first()
-                val now = live[moving.meta.id]
-                val done = now?.done ?: moving.meta.bytesDone
-                val total = now?.total ?: moving.meta.bytesTotal
-                add(buildJsonObject {
-                    put("done", complete)
-                    put("count", group.size)
-                    put("percent", if (total > 0) (done * 100 / total).toInt() else 0)
-                    put("pages", buildJsonArray { group.flatMap { app.downloads.pagesOf(it) }.distinct().forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
-                })
+            val (episodes, films) = mine.partition { app.downloads.isEpisode(it) }
+            app.downloads.titles(films).forEach { group ->
+                val best = group.firstOrNull { it.meta.state == dev.mux.shell.DownloadState.DONE } ?: group.first()
+                add(badge(listOf(best), group.flatMap { app.downloads.pagesOf(it) }.distinct(), null))
             }
+            episodes.groupBy { it.meta.request.app to app.downloads.posterPages(it) }.forEach { (group, files) -> add(badge(files, group.second, null)) }
+            episodes.forEach { add(badge(listOf(it), emptyList(), it.meta.request.key)) }
         }.toString()
     }
 

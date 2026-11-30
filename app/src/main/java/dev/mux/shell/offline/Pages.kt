@@ -287,7 +287,7 @@ fun TitlePage(
 /** One copy: where it came from, how big, and what can be done with it. The selected one drives the page. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SourceCard(s: SourceRow) {
+fun SourceCard(s: SourceRow) {
     val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(Palette.Muted.copy(alpha = if (s.selected) 0.8f else 0.4f))

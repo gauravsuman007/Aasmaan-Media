@@ -18,7 +18,38 @@ object Sources {
 
     /** A page address reduced to what identifies a title, or null for any other page. */
     fun titlePage(page: String?): String? =
-        page?.replace(Regex("^/app/[\\w-]+"), "")?.substringBefore('?')?.takeIf { it.startsWith("/details/") }
+        page?.let(::barePath)?.takeIf { it.startsWith("/details/") || it.startsWith("/detail/") }
+
+    /** A page's path without the multiplexer's mount or stremio-tv's session. */
+    fun barePath(page: String): String = page.replace(Regex("^/app/[\\w-]+"), "").replace(Regex("^/s/[^/]+"), "").substringBefore('?')
+
+    /** How far one download is, 0 to 1. */
+    fun fraction(complete: Boolean, done: Long, total: Long): Float =
+        if (complete) 1f else if (total > 0) (done.toFloat() / total).coerceIn(0f, 0.99f) else 0f
+
+    enum class Phase { DONE, ACTIVE, QUEUED, PAUSED, FAILED }
+
+    /** What a poster says: a bar's length, and the words above it. */
+    data class Status(val fraction: Float, val complete: Boolean, val label: String)
+
+    /**
+     * One status for several files (a season, a programme): the average of how
+     * far each is, since a file not yet started has no known size.
+     */
+    fun status(files: List<Pair<Phase, Float>>): Status {
+        if (files.isNotEmpty() && files.all { it.first == Phase.DONE }) return Status(1f, true, "On this device")
+        val overall = if (files.isEmpty()) 0f else files.sumOf { it.second.toDouble() }.toFloat() / files.size
+        val percent = "${(overall * 100).toInt()}%"
+        val open = files.map { it.first }.filter { it != Phase.DONE }
+        val label = when {
+            Phase.ACTIVE in open -> percent
+            Phase.QUEUED in open -> if (overall > 0f) percent else "Queued"
+            Phase.PAUSED in open -> "Paused · $percent"
+            Phase.FAILED in open -> "Failed · $percent"
+            else -> percent
+        }
+        return Status(overall, false, label)
+    }
 
     /**
      * Group by shared marks: two downloads are one title when they share the

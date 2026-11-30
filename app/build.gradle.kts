@@ -12,8 +12,8 @@ android {
         applicationId = "dev.mux.shell"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.8.1"
+        versionCode = 14
+        versionName = "0.9.0"
     }
 
     // CI passes the key that installed builds were signed with, so its APK
@@ -70,6 +70,8 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-session:$media3")
+    // Turns a downloaded streaming playlist into a seekable MP4 (no re-encoding).
+    implementation("androidx.media3:media3-transformer:$media3")
     // AC3 / E-AC3 / DTS / TrueHD audio in software when the phone has no decoder.
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
 

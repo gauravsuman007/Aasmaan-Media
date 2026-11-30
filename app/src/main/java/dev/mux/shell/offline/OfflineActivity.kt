@@ -84,6 +84,7 @@ import dev.mux.shell.app
 import dev.mux.shell.download.DownloadStore
 import dev.mux.shell.download.DownloadWorker
 import dev.mux.shell.download.LocalPlayback
+import dev.mux.shell.download.Sources
 import dev.mux.shell.download.Storage
 import dev.mux.shell.player.ExternalPlayer
 import dev.mux.shell.player.PlayerActivity
@@ -153,6 +154,21 @@ class OfflineActivity : ComponentActivity() {
         var openId by rememberSaveable { mutableStateOf<String?>(null) }
         var creator by rememberSaveable { mutableStateOf<String?>(null) }
         var confirm by remember { mutableStateOf<Pair<DownloadStore.Entry, ManifestAction>?>(null) }
+        var openShow by rememberSaveable { mutableStateOf<String?>(null) }
+        var confirmMany by remember { mutableStateOf<Pair<String, List<DownloadStore.Entry>>?>(null) }
+
+        confirmMany?.let { (what, files) ->
+            AlertDialog(
+                onDismissRequest = { confirmMany = null },
+                title = { Text("Delete") },
+                text = { Text("$what — this removes ${files.size} episode${if (files.size == 1) "" else "s"} from the phone.") },
+                confirmButton = { TextButton(onClick = {
+                    confirmMany = null
+                    lifecycleScope.launch(Dispatchers.IO) { files.forEach { app.downloads.delete(it.meta.id) } }
+                }) { Text("Delete") } },
+                dismissButton = { TextButton(onClick = { confirmMany = null }) { Text("Cancel") } },
+            )
+        }
 
         confirm?.let { (e, a) ->
             AlertDialog(
@@ -178,6 +194,16 @@ class OfflineActivity : ComponentActivity() {
             BackHandler { openId = null }
             Detail(opened, group, live, art, onBack = { openId = null }, onChoose = { chosen = it.meta.id }) { e, a ->
                 if (a.confirm) confirm = e to a else run(e, a)
+            }
+            return
+        }
+
+        // One programme: its seasons and episodes.
+        val episodes = openShow?.let { wanted -> entries.filter { app.downloads.isEpisode(it) && showOf(it) == wanted } }
+        if (!episodes.isNullOrEmpty()) {
+            BackHandler { openShow = null }
+            Show(episodes, live, art, onBack = { openShow = null }, onDeleteMany = { what, files -> confirmMany = what to files }) { e ->
+                confirm = e to ManifestAction("delete", "Delete from phone", "delete", confirm = true)
             }
             return
         }
@@ -268,15 +294,139 @@ class OfflineActivity : ComponentActivity() {
                     val creators = shown.groupBy { creatorName(it) }.toSortedMap(String.CASE_INSENSITIVE_ORDER).toList()
                     items(creators, key = { it.first }) { (name, list) -> CreatorTile(name, list, art) { creator = name } }
                 } else {
-                    // One card per title, however many sources it has.
-                    items(titlesOf(shown, entries), key = { g -> g.first().meta.id }) { g ->
-                        val e = focusOf(g)
-                        Card(e, live[e.meta.id], art, g.size) { openId = g.first().meta.id }
+                    // One card per film, however many sources it has, and one per programme, however many episodes.
+                    items(shelfOf(shown, entries), key = { it.key }) { item ->
+                        if (item.show != null) ShowCard(item.files, live, art) { openShow = item.show }
+                        else {
+                            val e = focusOf(item.files)
+                            Card(e, item.files, art, item.files.size) { openId = item.files.first().meta.id }
+                        }
                     }
                 }
             }
             StorageLine()
         }
+    }
+
+    private class ShelfItem(val key: String, val files: List<DownloadStore.Entry>, val show: String? = null)
+
+    private fun showOf(e: DownloadStore.Entry) = e.meta.request.app + "|" + (Enricher.meta(e, "show") ?: e.meta.request.key)
+
+    private fun shelfOf(shown: List<DownloadStore.Entry>, all: List<DownloadStore.Entry>): List<ShelfItem> {
+        val seen = HashSet<String>()
+        return titlesOf(shown, all).mapNotNull { g ->
+            val first = g.first()
+            if (!app.downloads.isEpisode(first)) return@mapNotNull ShelfItem(first.meta.id, g)
+            val show = showOf(first)
+            if (!seen.add(show)) null
+            else ShelfItem("show:$show", all.filter { app.downloads.isEpisode(it) && showOf(it) == show }, show)
+        }
+    }
+
+    private fun statusOf(files: List<DownloadStore.Entry>, live: Map<String, dev.mux.shell.download.Live>) =
+        Sources.status(files.map { app.downloads.progressOf(it, live[it.meta.id]) })
+
+    private fun showName(files: List<DownloadStore.Entry>) =
+        files.firstNotNullOfOrNull { it.meta.details?.title?.ifBlank { null } } ?: Enricher.meta(files.first(), "showTitle") ?: files.first().meta.request.title
+
+    @Composable
+    private fun ShowCard(files: List<DownloadStore.Entry>, live: Map<String, dev.mux.shell.download.Live>, art: Int, onClick: () -> Unit) {
+        val poster = artwork(files, Enricher.POSTER, art)
+        val name = showName(files)
+        Column(Modifier.clickable(onClick = onClick)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp))) {
+                Art(poster, name, Modifier.fillMaxSize())
+                PosterBar(statusOf(files, live), Modifier.align(Alignment.BottomCenter))
+                GroupControl(files, Modifier.align(Alignment.TopEnd).padding(6.dp))
+            }
+            Text(name, color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            val seasons = files.map { number(it, "season") }.distinct().size
+            Text("$seasons season${if (seasons == 1) "" else "s"} · ${files.size} episode${if (files.size == 1) "" else "s"}", color = Color(0xFF999999), fontSize = 11.sp, maxLines = 1)
+        }
+    }
+
+    /** Pause everything running in a group; otherwise resume what stopped. */
+    @Composable
+    private fun GroupControl(files: List<DownloadStore.Entry>, modifier: Modifier) {
+        val running = files.filter { it.meta.state in ACTIVE }
+        val stopped = files.filter { it.meta.state in STOPPED }
+        when {
+            running.isNotEmpty() -> RoundControl("⏸", modifier) { running.forEach { app.downloads.pause(it.meta.id) } }
+            stopped.isNotEmpty() -> RoundControl("▶", modifier) { stopped.forEach { app.downloads.start(it.meta.id, now = true) } }
+        }
+    }
+
+    private fun number(e: DownloadStore.Entry, key: String) = Enricher.meta(e, key)?.toIntOrNull() ?: 0
+
+    private fun groupActions(files: List<DownloadStore.Entry>, what: String): List<PageAction> = buildList {
+        val running = files.filter { it.meta.state in ACTIVE }
+        val stopped = files.filter { it.meta.state in STOPPED }
+        if (running.isNotEmpty()) add(PageAction("⏸  Pause $what") { running.forEach { app.downloads.pause(it.meta.id) } })
+        if (stopped.isNotEmpty()) add(PageAction("▶  Resume $what") { stopped.forEach { app.downloads.start(it.meta.id, now = true) } })
+    }
+
+    @Composable
+    private fun Show(
+        files: List<DownloadStore.Entry>,
+        live: Map<String, dev.mux.shell.download.Live>,
+        art: Int,
+        onBack: () -> Unit,
+        onDeleteMany: (String, List<DownloadStore.Entry>) -> Unit,
+        onDelete: (DownloadStore.Entry) -> Unit,
+    ) {
+        val seasons = files.groupBy { number(it, "season") }
+        // Specials last.
+        val order = seasons.keys.sortedBy { if (it == 0) Int.MAX_VALUE else it }
+        var chosen by rememberSaveable(showOf(files.first())) { mutableStateOf<Int?>(null) }
+        val showing = chosen?.takeIf { it in seasons } ?: order.first()
+        val name = showName(files)
+        val season = seasons.getValue(showing).sortedBy { number(it, "episode") }
+
+        val rows = season.map { e ->
+            val now = live[e.meta.id]
+            val picture = artwork(listOf(e), Enricher.THUMBNAIL, art)
+            val watched = LocalPlayback.progressOf(app, e)?.takeIf { it.duration > 0 }?.let { (it.position / it.duration).toFloat().coerceIn(0f, 1f) }
+            val done = now?.done ?: e.meta.bytesDone
+            val note = when (e.meta.state) {
+                DownloadState.DONE -> listOfNotNull(LocalPlayback.sizeOf(e).takeIf { it > 0 }?.let(DownloadWorker::human), e.meta.origin).joinToString(" · ")
+                DownloadState.DOWNLOADING -> listOfNotNull(
+                    done.takeIf { it > 0 }?.let(DownloadWorker::human), now?.speed()?.ifBlank { null }, e.meta.route?.let(Sources::routeText),
+                ).joinToString(" · ")
+                else -> listOfNotNull(stateLabel(e), e.meta.error?.takeIf { e.meta.state == DownloadState.QUEUED }).joinToString(" · ")
+            }
+            EpisodeView(
+                id = e.meta.id,
+                number = number(e, "episode"),
+                name = Enricher.meta(e, "episodeTitle") ?: e.meta.request.title,
+                released = Enricher.meta(e, "released"),
+                overview = Enricher.meta(e, "overview"),
+                picture = picture,
+                status = statusOf(listOf(e), live),
+                note = note,
+                watched = watched,
+                onPlay = if (LocalPlayback.playable(e)) ({ primary(e) }) else null,
+                onPause = if (e.meta.state in ACTIVE) ({ app.downloads.pause(e.meta.id) }) else null,
+                onResume = if (e.meta.state in STOPPED) ({ app.downloads.start(e.meta.id, now = true) }) else null,
+                onDelete = { onDelete(e) },
+            )
+        }
+        val seasonViews = order.map { n -> SeasonView(n, statusOf(seasons.getValue(n), live), seasons.getValue(n).size) }
+        val seasonName = seasonViews.first { it.number == showing }.label
+
+        StremioShowPage(
+            title = name,
+            details = files.firstNotNullOfOrNull { it.meta.details },
+            poster = artwork(files, Enricher.POSTER, art, 1),
+            backdrop = artwork(files, Enricher.BACKDROP, art, 1),
+            status = statusOf(files, live),
+            seasons = seasonViews,
+            showing = showing,
+            onSeason = { chosen = it },
+            episodes = rows,
+            showActions = groupActions(files, "all") + PageAction("Delete show", danger = true) { onDeleteMany(name, files) },
+            seasonActions = groupActions(season, "season") + PageAction("Delete ${seasonName.lowercase()}", danger = true) { onDeleteMany("$name, $seasonName", season) },
+            onBack = onBack,
+        )
     }
 
     /** The titles with a source in [shown], each with ALL its sources, newest activity first. */
@@ -306,20 +456,15 @@ class OfflineActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Card(e: DownloadStore.Entry, live: dev.mux.shell.download.Live?, art: Int, sources: Int = 1, onClick: () -> Unit) {
+    private fun Card(e: DownloadStore.Entry, group: List<DownloadStore.Entry>, art: Int, sources: Int = 1, onClick: () -> Unit) {
         val poster = artwork(listOf(e), Enricher.POSTER, art)
-        val progress = LocalPlayback.progressOf(app, e)
+        val live by app.downloads.live.collectAsState()
+        // Several sources of a title are as done as the best of them.
+        val shown = group.firstOrNull { it.meta.state == DownloadState.DONE } ?: e
         Column(Modifier.clickable(onClick = onClick)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp))) {
                 Art(poster, titleOf(e), Modifier.fillMaxSize())
-                if (progress != null && progress.duration > 0) {
-                    LinearProgressIndicator(
-                        progress = { (progress.position / progress.duration).toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(3.dp).align(Alignment.BottomCenter),
-                    )
-                }
-                // A strip along the bottom, so the poster stays recognisable while it downloads.
-                if (e.meta.state != DownloadState.DONE) TransferStrip(e, live, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+                PosterBar(statusOf(listOf(shown), live), Modifier.align(Alignment.BottomCenter))
                 TransferControl(e, Modifier.align(Alignment.TopEnd).padding(6.dp))
                 // How many sources this title has.
                 if (sources > 1) {
@@ -411,10 +556,10 @@ class OfflineActivity : ComponentActivity() {
                 val seconds = e.meta.parts.sumOf { it.duration ?: 0.0 }
                 if (seconds > 0) Text(
                     PlayerActivity.fmt(seconds), color = Color.White, fontSize = 10.sp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xBF000000)).padding(horizontal = 6.dp, vertical = 2.dp),
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xBF000000)).padding(horizontal = 6.dp, vertical = 2.dp),
                 )
                 TransferControl(e, Modifier.align(Alignment.TopEnd).padding(6.dp))
-                if (e.meta.state != DownloadState.DONE) TransferStrip(e, live, Modifier.align(Alignment.BottomStart).fillMaxWidth(if (seconds > 0) 0.72f else 1f))
+                PosterBar(statusOf(listOf(e), if (live != null) mapOf(e.meta.id to live) else emptyMap()), Modifier.align(Alignment.BottomCenter), small = true)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(titleOf(e), color = Color.White, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).clickable(onClick = onDetails).padding(top = 4.dp))
@@ -429,20 +574,6 @@ class OfflineActivity : ComponentActivity() {
         when {
             e.meta.state in ACTIVE -> RoundControl("⏸", modifier) { app.downloads.pause(e.meta.id) }
             e.meta.state in STOPPED && !e.meta.superseded -> RoundControl("▶", modifier) { app.downloads.start(e.meta.id, now = true) }
-        }
-    }
-
-    @Composable
-    private fun TransferStrip(e: DownloadStore.Entry, live: dev.mux.shell.download.Live?, modifier: Modifier) {
-        Column(modifier.background(Color(0xCC000000)).padding(6.dp)) {
-            val d = live?.done ?: e.meta.bytesDone
-            val t = live?.total ?: e.meta.bytesTotal
-            val speed = if (e.meta.state == DownloadState.DOWNLOADING) live?.speed().orEmpty() else ""
-            Text(
-                if (e.meta.state == DownloadState.DOWNLOADING && t > 0) "${d * 100 / t}%" + if (speed.isNotBlank()) " · $speed" else "" else stateLabel(e),
-                color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            if (t > 0) LinearProgressIndicator(progress = { (d.toFloat() / t).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
         }
     }
 
@@ -511,7 +642,7 @@ class OfflineActivity : ComponentActivity() {
             routeNote = e.meta.routeNote?.takeIf { !finished },
             playable = LocalPlayback.playable(e),
             resumeAt = progress?.position?.takeIf { it > 30 && (progress.duration <= 0 || it < progress.duration * 0.95) },
-            waitingForDetails = d == null && group.any { Enricher.titleUrl(it.meta.request.resolve) != null },
+            waitingForDetails = d == null && group.any { Enricher.titleUrl(it.meta.request) != null },
         )
 
         // Pause/resume first, then the app's own actions (Play is the main button above).
@@ -520,11 +651,19 @@ class OfflineActivity : ComponentActivity() {
                 e.meta.state in ACTIVE -> add(PageAction("⏸  Pause") { act(ManifestAction("_pause", "Pause download", "pause")) })
                 e.meta.state in STOPPED && !e.meta.superseded -> add(PageAction("▶  Resume download") { act(ManifestAction("_resume", "Resume download", "continue")) })
             }
+            if (Enricher.meta(e, "kind") != null) add(PageAction("Delete", danger = true) { act(ManifestAction("delete", "Delete from phone", "delete", confirm = true)) })
             manifest.actions.filterNot { it.builtin in setOf("play", "resume", "delete") }.forEach { a ->
                 val disabled = a.online && !online
                 add(PageAction(a.label + if (disabled) " (offline)" else "", !disabled, a.builtin == "delete") { act(a) })
             }
-            if (finished) add(PageAction("Download the current version too", online) { act(ManifestAction("_version", "Download the current version too", "version", online = true)) })
+            if (finished && Enricher.meta(e, "kind") == null) add(PageAction("Download the current version too", online) { act(ManifestAction("_version", "Download the current version too", "version", online = true)) })
+        }
+
+        if (Enricher.meta(e, "kind") != null) {
+            StremioMoviePage(view, statusOf(listOf(e), liveAll), actions, onBack) { fromStart ->
+                act(ManifestAction("resume", "Play", if (fromStart || view.resumeAt == null) "play" else "resume"))
+            }
+            return
         }
 
         TitlePage(

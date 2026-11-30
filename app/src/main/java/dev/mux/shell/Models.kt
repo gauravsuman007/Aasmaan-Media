@@ -39,7 +39,15 @@ data class ResolvedPart(
     val duration: Double? = null,
     /** Request headers a direct source asked for. */
     val headers: Map<String, String> = emptyMap(),
+    /** Set by an app whose downloads pick among sources: this one's name. */
+    val label: String? = null,
+    val release: String? = null,
+    /** The same file straight from where it lives. */
+    val direct: DirectRef? = null,
 )
+
+@Serializable
+data class DirectRef(val url: String, val headers: Map<String, String> = emptyMap(), val label: String? = null)
 
 @Serializable
 data class ResolveResponse(
@@ -51,6 +59,8 @@ data class ResolveResponse(
     /** Where these files come from ("SomeTracker"), and the release's own name. */
     val origin: String? = null,
     val release: String? = null,
+    /** Other sources for a one-file title, tried in order when `parts` refuses. */
+    val alternates: List<ResolvedPart> = emptyList(),
 )
 
 enum class DownloadState { QUEUED, PREPARING, DOWNLOADING, PAUSED, NEEDS_LOGIN, ERROR, DONE }
@@ -119,6 +129,8 @@ data class DownloadMeta(
     val pages: List<String> = emptyList(),
     val bytesDone: Long = 0,
     val bytesTotal: Long = 0,
+    /** The source whose bytes are here: a resume must not mix in another's. */
+    val pinned: ResolvedPart? = null,
 )
 
 @Serializable

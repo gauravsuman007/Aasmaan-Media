@@ -171,10 +171,30 @@ class DownloadStore(private val context: Context) {
 
     private fun marks(e: Entry): Set<String> {
         val app = e.meta.request.app
+        // Episodes share their programme's page and are still different titles.
+        if (isEpisode(e)) return setOf("$app|key|${e.meta.request.key}")
         val pages = (e.meta.pages + listOfNotNull(Enricher.meta(e, "page")) + e.meta.details?.pages.orEmpty() +
             listOfNotNull(e.meta.request.key.takeIf { it.startsWith("media:") }?.let { "/details/riven/${it.removePrefix("media:")}" }))
             .mapNotNull { Sources.titlePage(it) }
         return pages.map { "$app|page|$it" }.toSet() + "$app|key|${e.meta.request.key}"
+    }
+
+    fun isEpisode(e: Entry) = Enricher.meta(e, "kind") == "episode"
+
+    /** The pages whose posters speak for this download; a programme's, for an episode. */
+    fun posterPages(e: Entry): Set<String> =
+        if (isEpisode(e)) listOfNotNull(Sources.titlePage(Enricher.meta(e, "page"))).toSet() else pagesOf(e)
+
+    /** One download's phase and how far it is. */
+    fun progressOf(e: Entry, now: Live? = live.value[e.meta.id]): Pair<Sources.Phase, Float> {
+        val phase = when (e.meta.state) {
+            DownloadState.DONE -> Sources.Phase.DONE
+            DownloadState.DOWNLOADING, DownloadState.PREPARING -> Sources.Phase.ACTIVE
+            DownloadState.QUEUED -> Sources.Phase.QUEUED
+            DownloadState.PAUSED -> Sources.Phase.PAUSED
+            DownloadState.ERROR, DownloadState.NEEDS_LOGIN -> Sources.Phase.FAILED
+        }
+        return phase to Sources.fraction(phase == Sources.Phase.DONE, now?.done ?: e.meta.bytesDone, now?.total ?: e.meta.bytesTotal)
     }
 
     fun pagesOf(e: Entry): Set<String> = marks(e).filter { "|page|" in it }.map { it.substringAfter("|page|") }.toSet()

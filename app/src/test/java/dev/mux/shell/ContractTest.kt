@@ -1,5 +1,6 @@
 package dev.mux.shell
 
+import kotlinx.serialization.json.JsonObject
 import dev.mux.shell.direct.PublicNet
 import dev.mux.shell.direct.ScraperBundles
 import dev.mux.shell.direct.WebLinks
@@ -172,11 +173,14 @@ class ContractTest {
     @Test
     fun detailsAndArtworkAddressesComeFromTheResolveUrl() {
         val resolve = "http://h/app/riven/api/native/download/media/879"
-        assertEquals("http://h/app/riven/api/native/meta/media/879", Enricher.titleUrl(resolve))
+        fun asked(url: String, meta: JsonObject = JsonObject(emptyMap())) = DownloadRequest(key = "k", title = "t", resolve = url, meta = meta)
+        assertEquals("http://h/app/riven/api/native/meta/media/879", Enricher.titleUrl(asked(resolve)))
+        // An app may name the address itself (stremio-tv does).
+        assertEquals("/m", Enricher.titleUrl(asked(resolve, JsonObject(mapOf("details" to kotlinx.serialization.json.JsonPrimitive("/m"))))))
         assertEquals("http://h/app/riven/art/wide?u=z", Enricher.artUrl(resolve, "/art/wide?u=z"))
         assertEquals("https://x/p.jpg", Enricher.artUrl(resolve, "https://x/p.jpg"))
         val web = "http://h/app/riven/api/native/download/direct?site=a&videoId=b&addon=onlyfans"
-        assertNull(Enricher.titleUrl(web))
+        assertNull(Enricher.titleUrl(asked(web)))
         assertEquals("http://h/app/riven/api/native/meta/creator/some.one", Enricher.creatorUrl(web, "some.one", null))
         assertEquals("http://h/app/riven/api/native/meta/creator/abc", Enricher.creatorUrl(web, null, "/x/onlyfans/abc"))
         assertNull(Enricher.creatorUrl(web, null, "/details/tpdb/movie/x"))

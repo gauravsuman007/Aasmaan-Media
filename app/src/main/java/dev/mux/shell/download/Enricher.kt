@@ -5,6 +5,7 @@ import android.media.MediaMetadataRetriever
 import androidx.documentfile.provider.DocumentFile
 import dev.mux.shell.App
 import dev.mux.shell.Details
+import dev.mux.shell.DownloadRequest
 import dev.mux.shell.MuxJson
 import dev.mux.shell.net.MuxHttp
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,15 +23,18 @@ import kotlinx.serialization.json.contentOrNull
 object Enricher {
     const val POSTER = "poster"
     const val BACKDROP = "backdrop"
+    const val THUMBNAIL = "thumbnail"
     const val CREATOR = "creator"
     const val CREATOR_BANNER = "creator-banner"
 
     /** Everything before the app's native API: its mount, absolute or app-relative. */
     private fun prefix(resolve: String) = resolve.substringBefore("/api/native/", "")
 
-    fun titleUrl(resolve: String): String? =
-        if ("/api/native/download/media/" in resolve) resolve.replace("/api/native/download/media/", "/api/native/meta/media/").substringBefore('?')
-        else null
+    /** Where a title's details are: named by the app, or derived from riven's address. */
+    fun titleUrl(request: DownloadRequest): String? =
+        (request.meta["details"] as? JsonPrimitive)?.contentOrNull
+            ?: request.resolve.takeIf { "/api/native/download/media/" in it }
+                ?.replace("/api/native/download/media/", "/api/native/meta/media/")?.substringBefore('?')
 
     fun creatorUrl(resolve: String, creator: String?, page: String?): String? {
         if ("/api/native/download/direct?" !in resolve) return null
@@ -83,7 +87,7 @@ object Enricher {
         if (image(dir, POSTER) == null) e.meta.request.poster?.let { saveImage(app, dir, POSTER, artUrl(resolve, it)) }
 
         if (e.meta.details == null) {
-            titleUrl(resolve)?.let { fetchDetails(app, it) }?.let { found ->
+            titleUrl(e.meta.request)?.let { fetchDetails(app, it) }?.let { found ->
                 app.downloads.update(id) { it.copy(details = found) }
             }
         }
@@ -99,6 +103,8 @@ object Enricher {
             if (image(dir, POSTER) == null) d.poster?.let { saveImage(app, dir, POSTER, artUrl(resolve, it)) }
             if (image(dir, BACKDROP) == null) d.backdrop?.let { saveImage(app, dir, BACKDROP, artUrl(resolve, it)) }
         }
+        // An episode's own picture.
+        if (image(dir, THUMBNAIL) == null) meta(e, "thumbnail")?.let { saveImage(app, dir, THUMBNAIL, artUrl(resolve, it)) }
         e.meta.creator?.let { c ->
             if (image(dir, CREATOR) == null) c.poster?.let { saveImage(app, dir, CREATOR, artUrl(resolve, it)) }
             if (image(dir, CREATOR_BANNER) == null) c.backdrop?.let { saveImage(app, dir, CREATOR_BANNER, artUrl(resolve, it)) }

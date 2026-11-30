@@ -236,3 +236,23 @@ an orientation.
   live channels, and torrents. Some hosts refuse the phone's address; that is
   the fallback's job.
 
+
+## 0.9.0: Stremio TV downloads, and saving streaming playlists
+
+- A download whose resolve answers ONE part with a `label` picks among
+  sources: `parts[0]`, then `alternates`. Each is tried direct (web links
+  resolve on the phone), then through the server. Once bytes are here the
+  source is `pinned`: another's bytes are never appended.
+- `HlsDownload` joins a playlist's segments into `<name>.hls` (AES-128 is
+  decrypted; copy protection, live and separate audio are refused), then
+  `Remux` copies them into an MP4. Joined fMP4 can't be sought, which is why
+  the MP4 step exists. If it fails, the joined file is kept. A playlist
+  download can't be played until it's complete.
+- Poster status is `PosterBar` and `BADGE_SCRIPT`: a bar at the bottom, with
+  the percentage or "On this device" above it. A group (programme, season) is
+  the AVERAGE of its files (`Sources.status`), because queued files have no
+  size yet.
+- Episodes never group as sources of one title. `meta.kind`/`show`/`season`
+  drive the show page. A page marks an episode's picture with
+  `data-aasmaan-key`.
+- `offline/StremioPages.kt` copies stremio-tv's title page and colours.

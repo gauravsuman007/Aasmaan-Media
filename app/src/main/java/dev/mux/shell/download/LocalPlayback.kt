@@ -72,7 +72,8 @@ object LocalPlayback {
             startAt = if (fromStart) 0.0 else null,
             localKey = localKey(e),
             downloadId = e.meta.id,
-            progressUrl = app.manifests.get(e.meta.request.app)?.progress,
+            // An app that tracks each file apart names the address with the download.
+            progressUrl = Enricher.meta(e, "progress") ?: app.manifests.get(e.meta.request.app)?.progress,
         )
     }
 }
