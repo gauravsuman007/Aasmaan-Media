@@ -1,5 +1,8 @@
 package dev.mux.shell
 
+import dev.mux.shell.direct.PublicNet
+import dev.mux.shell.direct.ScraperBundles
+import dev.mux.shell.direct.WebLinks
 import dev.mux.shell.download.DownloadStore
 import dev.mux.shell.download.Mp4Index
 import dev.mux.shell.download.Enricher
@@ -221,6 +224,35 @@ class ContractTest {
     fun sameAppAndKeyIsSameDownload() {
         assertEquals(DownloadStore.idFor("riven", "media:1"), DownloadStore.idFor("riven", "media:1"))
         assertNotEquals(DownloadStore.idFor("riven", "media:1"), DownloadStore.idFor("stremio", "media:1"))
+    }
+
+    @Test
+    fun aWebLinkRouteNamesItsScraperAndItsBundle() {
+        val link = WebLinks.parse("http://home:8097/app/stremio-tv/s/abc/plugin/web-links/resolve.m3u8?scraper=cinejoy&rid=cinejoy~Nebula&type=series&id=tt1%3A1%3A2&title=x&season=1&episode=2")!!
+        assertEquals("cinejoy", link.scraper)
+        assertEquals("cinejoy~Nebula", link.rid)
+        assertEquals("tt1:1:2", link.id)
+        assertEquals(2, link.episode)
+        assertEquals("http://home:8097/app/stremio-tv/s/abc/plugin/web-links/app", link.bundles.toString())
+        assertNull(WebLinks.parse("http://home:8097/app/stremio-tv/s/abc/plugin/web-links/segment?u=x"))
+        assertNull(WebLinks.parse("http://home:8097/app/stremio-tv/direct/aGk"))
+    }
+
+    @Test
+    fun scrapersReachOnlyPublicAddresses() {
+        fun public(ip: String) = PublicNet.isPublic(java.net.InetAddress.getByName(ip))
+        listOf("127.0.0.1", "10.0.0.4", "172.20.1.1", "192.168.1.1", "100.100.0.1", "169.254.1.1", "0.0.0.0", "::1", "fe80::1", "fd00::1")
+            .forEach { assertTrue(it, !public(it)) }
+        listOf("1.1.1.1", "100.128.0.1", "2606:4700:4700::1111").forEach { assertTrue(it, public(it)) }
+    }
+
+    @Test
+    fun readsTheServersBundleList() {
+        val list = MuxJson.decodeFromString(
+            ScraperBundles.serializer(),
+            """{"bundles":[{"package":"p","bridge":1,"version":"1.26.0","sha256":"ab","script":"app.js?package=p","scrapers":[{"id":"a","name":"A","direct":true},{"id":"v","direct":false,"reason":"needs your server"}]}]}""",
+        )
+        assertEquals(listOf(true, false), list.bundles[0].scrapers.map { it.direct })
     }
 
     @Test

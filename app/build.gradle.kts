@@ -12,8 +12,8 @@ android {
         applicationId = "dev.mux.shell"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.7.0"
+        versionCode = 12
+        versionName = "0.8.0"
     }
 
     // CI passes the key that installed builds were signed with, so its APK

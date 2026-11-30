@@ -42,6 +42,8 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import dev.mux.shell.DirectLookup
+import dev.mux.shell.direct.WebLink
+import dev.mux.shell.direct.WebLinks
 import dev.mux.shell.DownloadState
 import dev.mux.shell.download.LocalPlayback
 import dev.mux.shell.MuxJson
@@ -904,8 +906,16 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
     private fun wantDirect(): Boolean = when (app.prefs.routeMode) {
         "server" -> false
         "direct" -> true
-        else -> app.http.isRemote()
+        // A web link through the server is relayed (and tunnelled) even at home.
+        else -> webLink() != null || app.http.isRemote()
     }
+
+    /** The current title, when it is a web link this phone can try to resolve itself. */
+    private fun webLink(): WebLink? =
+        if (req.live || req.parts.size != 1) null else WebLinks.parse(app.http.absolute(req.parts[0].url))
+
+    private fun needsLookup(): Boolean =
+        !lookedUp && (webLink() != null || (req.directResolve != null && req.routes.none { it.id == "direct" }))
 
     private fun isLocal(url: String) =
         url.startsWith("content://") || url.startsWith("file://") || url.startsWith("${GrowingFileDataSource.SCHEME}:")
@@ -915,30 +925,40 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
     private var lookedUp = false
 
     /**
-     * Ask the app for the direct route (a scraped video's origin URL plus its
-     * headers). Bounded: on any failure the reason is shown and the server
-     * route plays, so a slow site never leaves the player black.
+     * Find the direct route: a web link is resolved on this phone by the
+     * scrapers' own code; a scraped video asks its app for the origin URL.
+     * Bounded: on any failure the reason is shown and the server route plays,
+     * so a slow site never leaves the player black.
      */
     private fun lookupDirect(then: () -> Unit) {
-        val url = req.directResolve
-        if (url == null || lookedUp || req.routes.any { it.id == "direct" }) return then()
+        if (!needsLookup()) return then()
         lookedUp = true
+        val asked = req
+        val web = webLink()
+        val url = asked.directResolve
         loading.visibility = View.VISIBLE
+        if (web != null) toast("Finding the direct source…")
         lifecycleScope.launch {
-            val found = withContext(Dispatchers.IO) {
+            val found = if (web != null) app.scrapers.lookup(web, asked.parts[0].duration) else withContext(Dispatchers.IO) {
                 runCatching {
                     withTimeout(12_000) {
-                        app.http.get(url, mapOf("Accept" to "application/json")).use { r ->
+                        app.http.get(url!!, mapOf("Accept" to "application/json")).use { r ->
                             if (!r.isSuccessful || MuxHttp.looksLikeLoginPage(r)) DirectLookup(reason = "lookup failed (${r.code})")
                             else MuxJson.decodeFromString(DirectLookup.serializer(), r.body.string())
                         }
                     }
                 }.getOrElse { DirectLookup(reason = "the source did not answer in time") }
             }
-            req = req.copy(
-                routes = req.routes + listOfNotNull(found.route),
-                directUnavailable = found.reason ?: req.directUnavailable,
+            // Another title was opened while this one was being looked up.
+            if (req !== asked) return@launch
+            val route = found.route
+            req = asked.copy(
+                routes = if (route != null) asked.routes.filter { it.id != "direct" } + route else asked.routes,
+                directUnavailable = if (route != null) null else found.reason ?: asked.directUnavailable,
             )
+            if (route == null && web != null && req.routes.none { it.id == "direct" }) {
+                toast("Through the server: ${req.directUnavailable}")
+            }
             then()
         }
     }
@@ -978,7 +998,7 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
 
     private fun routeMenu() {
         // Not looked up yet (the setting said "through the server"): ask now, then offer.
-        if (req.routes.none { it.id == "direct" } && req.directResolve != null && !lookedUp) {
+        if (needsLookup()) {
             lookupDirect { routeMenu() }
             return
         }

@@ -32,7 +32,9 @@ Don't bump them without installing that platform.
   a cookie-less second client.
 - **Background requests carry `X-Mux-Client`.** The multiplexer uses that
   header to NOT treat them as "the user switched to this app". Without it, a
-  download finishing would steal the device's active app.
+  download finishing would steal the device's active app. It and the password
+  are added in a NETWORK interceptor, only for the server's own address, so a
+  video source or a redirect to one gets neither.
 - **Downloads store a resolve URL, never a media URL**, and resolve again on
   every start and resume. Tokens and debrid links expire while the phone
   waits for Wi-Fi.
@@ -210,3 +212,25 @@ an orientation.
   WebView's history, or Back from the downloads lands on a page nobody chose.
 - stremio-tv and live-tv hand playback over through `play()` (their
   `native-shell.ts`).
+
+## 0.8.0: web links are resolved on the phone
+
+- **No scraper code lives here, on purpose.** The scrapers' repository is
+  private and this one is public. Its CI generates a bundle that ships inside
+  the scraper package on the user's server; Web Links (>= 0.14.0) serves it at
+  `.../plugin/web-links/app`, found from a row's own `resolve.m3u8?...` URL
+  (`direct/WebLinks`). A new or fixed scraper needs no new APK. Never commit a
+  copy, and never bake one into a build.
+- `direct/ScraperRuntime` runs it in a hidden WebView with network loads
+  blocked. Its one way out is `__aasmaanFetch` -> `PublicNet`: public
+  addresses only, no cookies, none of the app's headers. The contract is
+  versioned (`BRIDGE`).
+- The resolved link's headers go on EVERY player request. That is all the
+  relay's playlist rewriting was for in a native player.
+- Video route "auto" means direct for web links even on the home network,
+  because the server route relays them (and tunnels them). "Through the
+  server" still wins. A refused direct stream falls back to the server.
+- Server-only: whatever the bundle marks so (a scraper needing `node:vm`),
+  live channels, and torrents. Some hosts refuse the phone's address; that is
+  the fallback's job.
+

@@ -43,13 +43,18 @@ class MuxHttp(private val app: App) {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
-        .addInterceptor { chain ->
+        // A NETWORK interceptor, so it is asked again at every redirect hop.
+        .addNetworkInterceptor { chain ->
             val req = chain.request()
             val b = req.newBuilder()
-                .header("X-Mux-Client", "shell/${BuildConfigLite.VERSION};id=${app.installId}")
-            // Basic auth sent up front, but ONLY to the server itself: never to a
-            // poster CDN or anything else a URL might point at.
-            if (isMuxUrl(req.url.toString()) && req.header("Authorization") == null) basicHeader()?.let { b.header("Authorization", it) }
+            // The app's identity and the password go ONLY to the server itself:
+            // never to a poster CDN, a video source or anything else.
+            if (isMuxUrl(req.url.toString())) {
+                b.header("X-Mux-Client", "shell/${BuildConfigLite.VERSION};id=${app.installId}")
+                if (req.header("Authorization") == null) basicHeader()?.let { b.header("Authorization", it) }
+            } else {
+                b.removeHeader("X-Mux-Client")
+            }
             chain.proceed(b.build())
         }
         .build()

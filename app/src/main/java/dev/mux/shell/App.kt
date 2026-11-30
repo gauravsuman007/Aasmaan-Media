@@ -9,6 +9,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.provider.Settings
+import dev.mux.shell.direct.ScraperRuntime
 import dev.mux.shell.download.DownloadStore
 import dev.mux.shell.net.MuxHttp
 import dev.mux.shell.offline.ManifestStore
@@ -21,6 +22,8 @@ class App : Application() {
     lateinit var downloads: DownloadStore; private set
     lateinit var manifests: ManifestStore; private set
     lateinit var progress: ProgressStore; private set
+    /** Resolves web links on this phone; builds nothing until first asked. */
+    val scrapers: ScraperRuntime by lazy { ScraperRuntime(this) }
 
     /** Stable for this install; sent as X-Mux-Client so the multiplexer can tell the shell apart. */
     val installId: String by lazy {
