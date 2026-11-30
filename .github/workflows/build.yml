@@ -30,7 +30,12 @@ jobs:
             - name: Install the Android SDK platform
               run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" >/dev/null
 
+            # Keeps between runs: the Gradle distribution, downloaded libraries
+            # and the build cache (gradle.properties: org.gradle.caching).
+            # Only main writes the cache; pull requests read it.
             - uses: gradle/actions/setup-gradle@v4
+              with:
+                  cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
             # An update installs over the app only when it carries the same
             # signature. Without the secret, Gradle makes a throwaway key.
