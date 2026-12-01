@@ -487,6 +487,8 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
         }
     }
 
+    private var lockTouched = 0L
+
     private val tick = object : Runnable {
         override fun run() {
             if (!scrubbing) renderTime()
@@ -498,6 +500,11 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
                 toast("Sleep timer: paused")
             }
             if (player.isPlaying && System.currentTimeMillis() - lastSave > 15_000) saveProgress()
+            // Watching counts as using the app: an unlocked downloads section stays unlocked.
+            if (player.isPlaying && System.currentTimeMillis() - lockTouched > 5_000) {
+                lockTouched = System.currentTimeMillis()
+                app.locks.touch(req.app)
+            }
             ui.postDelayed(this, 500)
         }
     }

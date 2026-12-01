@@ -45,6 +45,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val id get() = inputData.getString(KEY_ID)!!
     private val notifId get() = 0x4D00 + (id.hashCode() and 0xFFF)
 
+    /** The app a download belongs to, as (slug, name): its titles are kept out of notifications while its downloads are locked. */
+    private var owner: Pair<String, String>? = null
+
+    private fun shown(title: String) = owner?.let { applicationContext.app.locks.mask(it.first, it.second, title) } ?: title
+
     override suspend fun getForegroundInfo(): ForegroundInfo = foreground("Preparing…", 0, 0)
 
     override suspend fun doWork(): Result {
@@ -52,6 +57,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // process start (an update, say); read it rather than give the download up.
         val entry = store.get(id) ?: run { store.rescan(); store.get(id) } ?: return Result.failure()
         if (entry.meta.state == DownloadState.DONE) return Result.success()
+        owner = entry.meta.request.app to entry.meta.appName
         safeForeground(foreground("Starting…", 0, 0))
 
         return try {
@@ -61,11 +67,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             throw e
         } catch (e: LoginRequired) {
             store.update(id) { it.copy(state = DownloadState.NEEDS_LOGIN, error = "Signed out of ${it.appName}") }
-            alert("Sign in to ${entry.meta.appName}", "\"${entry.meta.request.title}\" resumes once you open ${entry.meta.appName} again.")
+            alert("Sign in to ${entry.meta.appName}", "\"${shown(entry.meta.request.title)}\" resumes once you open ${entry.meta.appName} again.")
             Result.success()
         } catch (e: Fatal) {
             store.update(id) { it.copy(state = DownloadState.ERROR, error = e.message) }
-            alert("Download failed", "${entry.meta.request.title}: ${e.message}")
+            alert("Download failed", "${shown(entry.meta.request.title)}: ${e.message}")
             Result.failure()
         } catch (e: IOException) {
             // Paused or deleted: the read failed because we were cancelled. Marking
@@ -205,7 +211,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         store.update(id) { it.copy(state = DownloadState.DONE, subtitles = subs, doneAt = System.currentTimeMillis(), bytesDone = before, bytesTotal = before, error = null) }
         store.live.value = store.live.value - id
-        done(req.title)
+        done(shown(req.title))
     }
 
     // ---- one file, several places it could come from --------------------------
@@ -339,10 +345,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 store.update(id) { it.copy(bytesDone = done, bytesTotal = expected) }
             }
             if (!framed && done > 24_000_000) framed = true
-            safeForeground(foreground(title, done, expected, live.speed()))
+            safeForeground(foreground(shown(title), done, expected, live.speed()))
         }
 
-        safeForeground(foreground("Finishing $title", 0, 0))
+        safeForeground(foreground("Finishing ${shown(title)}", 0, 0))
         val temporary = File(applicationContext.cacheDir, "remux-$id.mp4")
         temporary.delete()
         var finalName = name
@@ -377,7 +383,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             )
         }
         store.live.value = store.live.value - id
-        done(entry.meta.request.title)
+        done(shown(entry.meta.request.title))
     }
 
     private fun resolve(url: String): ResolveResponse {
@@ -524,7 +530,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         }
                         val label = if (count > 1) "$title · file ${index + 1}/$count" else title
                         val how = listOfNotNull(store.get(id)?.meta?.route?.let(Sources::routeText), live.speed().ifBlank { null }).joinToString(" · ")
-                        safeForeground(foreground(label, done, all, how))
+                        safeForeground(foreground(shown(label), done, all, how))
                     }
                 }
             }

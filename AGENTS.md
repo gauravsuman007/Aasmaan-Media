@@ -260,3 +260,25 @@ an orientation.
   drive the show page. A page marks an episode's picture with
   `data-aasmaan-key`.
 - `offline/StremioPages.kt` copies stremio-tv's title page and colours.
+
+## 0.10.0: the app's own bottom bar
+
+- **Apps / Downloads / Settings** (`shell/BottomBar.kt`) belongs to the phone
+  app, on every screen but the player and first run. It hides for full-screen
+  video and the keyboard.
+- **Apps** (`shell/AppsActivity.kt`) lists `/__mux/apps` (needs that
+  multiplexer version). Hidden apps are shared with the web picker through its
+  `mux.device.v1` storage (`MainActivity.syncHiddenApps`). The injected
+  `#mux-launcher` button is hidden by CSS from the app, not removed server-side,
+  so other clients keep it.
+- **Sessions:** on opening, every signed-in app is requested in the background
+  (`MuxApps.refreshSessions`), or its manifest's `keepAlive` page. No redirects:
+  a bare one would go to whichever app is in front. No passwords are involved; an
+  expired login stays expired.
+- **Downloads lock** (`lock/`): an app answering `/app/<slug>/api/lock/offline`
+  gets its own lock on its downloads, same code, idle time and cooldown, checked
+  offline (`Scrypt.kt` matches Node's `scryptSync`). Only that app's section is
+  covered; the All tab leaves its items out and notifications drop its titles.
+  A screen lock only. It is learned the first time the server answers.
+- **Stremio show pages** list every episode from `Details.episodes`; ones not on
+  the phone read "Not downloaded" and are dimmed.

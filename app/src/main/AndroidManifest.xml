@@ -47,6 +47,11 @@
             android:exported="false" />
 
         <activity
+            android:name=".shell.AppsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|keyboard|navigation|touchscreen|colorMode|layoutDirection|fontScale"
+            android:exported="false" />
+
+        <activity
             android:name=".settings.SettingsActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|keyboard|navigation|touchscreen|colorMode|layoutDirection|fontScale"
             android:exported="false" />

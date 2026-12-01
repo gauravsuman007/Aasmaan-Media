@@ -64,7 +64,7 @@ class MuxNativeBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun capabilities(): String = if (!allowed()) "[]" else
-        """["download","play","external","offline","pip","subtitles","quality","clearkey"]"""
+        """["download","play","external","offline","pip","subtitles","quality","clearkey","bottombar"]"""
 
     // ---- downloads ----------------------------------------------------------
 
@@ -355,7 +355,7 @@ class MuxNativeBridge(private val activity: MainActivity) {
             val parsed = MuxJson.decodeFromString(AppManifest.serializer(), json)
             val m = parsed.copy(app = parsed.app.ifBlank { callerApp() ?: "app" })
             if (appOk(m.app)) {
-                app.manifests.register(m.copy(progress = prefixed(m.progress)))
+                app.manifests.register(m.copy(progress = prefixed(m.progress), keepAlive = prefixed(m.keepAlive)))
                 app.downloads.adopt(m.app)
             }
         }

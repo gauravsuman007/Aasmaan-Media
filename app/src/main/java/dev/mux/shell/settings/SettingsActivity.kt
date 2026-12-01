@@ -40,6 +40,9 @@ import androidx.compose.ui.unit.sp
 import dev.mux.shell.app
 import dev.mux.shell.download.Storage
 import dev.mux.shell.web.MainActivity
+import dev.mux.shell.shell.BarTab
+import dev.mux.shell.shell.BottomBar
+import dev.mux.shell.shell.openBarTab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,7 +58,11 @@ class SettingsActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFF59E0B))) {
                 Surface(Modifier.fillMaxSize(), color = Color(0xFF0B0B0F)) {
-                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().safeDrawingPadding()) { Content(firstRun) }
+                    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { Content(firstRun) }
+                        // Nothing to go to until the server is set up.
+                        if (!firstRun) BottomBar(BarTab.SETTINGS) { openBarTab(it, BarTab.SETTINGS) }
+                    }
                 }
             }
         }
@@ -182,6 +189,8 @@ class SettingsActivity : ComponentActivity() {
                 OutlinedTextField(audioLang, { audioLang = it; p.preferredAudioLang = it.trim() }, label = { Text("Preferred audio language (e.g. en)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(subLang, { subLang = it; p.preferredSubLang = it.trim() }, label = { Text("Preferred subtitle language") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("Player changes apply to the next video.", color = Color(0xFF888888), fontSize = 12.sp)
+                Header("About")
+                Text("Aasmaan Media ${dev.mux.shell.BuildConfigLite.VERSION}", color = Color.White)
                 Spacer(Modifier.height(40.dp))
             }
         }

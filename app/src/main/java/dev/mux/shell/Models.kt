@@ -103,6 +103,17 @@ data class Details(
     val sites: Int? = null,
     /** App pages that are this title. */
     val pages: List<String> = emptyList(),
+    /** A programme's whole episode list, downloaded or not. */
+    val episodes: List<EpisodeInfo> = emptyList(),
+)
+
+@Serializable
+data class EpisodeInfo(
+    val season: Int,
+    val episode: Int,
+    val title: String? = null,
+    val released: String? = null,
+    val overview: String? = null,
 )
 
 /** The sidecar written next to every download. The filesystem is the source of truth. */
@@ -281,6 +292,8 @@ data class AppManifest(
     val sections: List<ManifestSection> = emptyList(),
     val actions: List<ManifestAction> = emptyList(),
     val progress: String? = null,
+    /** A page the app requests when it opens, to keep this app's session from idling out. */
+    val keepAlive: String? = null,
 ) {
     companion object {
         fun default(app: String, name: String = app) = AppManifest(

@@ -86,9 +86,12 @@ object Enricher {
         var dir = app.downloads.dirOf(e) ?: return
         if (image(dir, POSTER) == null) e.meta.request.poster?.let { saveImage(app, dir, POSTER, artUrl(resolve, it)) }
 
-        if (e.meta.details == null) {
+        val had = e.meta.details
+        // Programmes saved before the episode list was sent are asked again.
+        val noEpisodes = had != null && had.episodes.isEmpty() && meta(e, "kind") == "episode"
+        if (had == null || noEpisodes) {
             titleUrl(e.meta.request)?.let { fetchDetails(app, it) }?.let { found ->
-                app.downloads.update(id) { it.copy(details = found) }
+                if (had == null || found.episodes.isNotEmpty()) app.downloads.update(id) { it.copy(details = found) }
             }
         }
         if (e.meta.creator == null) {

@@ -88,7 +88,13 @@ import dev.mux.shell.download.Sources
 import dev.mux.shell.download.Storage
 import dev.mux.shell.player.ExternalPlayer
 import dev.mux.shell.player.PlayerActivity
-import dev.mux.shell.settings.SettingsActivity
+import dev.mux.shell.shell.BarTab
+import dev.mux.shell.shell.BottomBar
+import dev.mux.shell.shell.openBarTab
+import dev.mux.shell.lock.LockPad
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import dev.mux.shell.web.MainActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -104,6 +110,8 @@ import kotlinx.serialization.json.contentOrNull
 class OfflineActivity : ComponentActivity() {
 
     private var online by mutableStateOf(false)
+    /** Moved to look at the locks again: on a timer, on coming back, and on unlocking. */
+    private var lockTick by mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,7 +123,10 @@ class OfflineActivity : ComponentActivity() {
             MaterialTheme(colorScheme = Palette.scheme) {
                 Surface(Modifier.fillMaxSize(), color = Palette.Background) {
                     // Background to the edges, content clear of the system bars.
-                    Box(Modifier.fillMaxSize().safeDrawingPadding()) { Screen(startApp, fromStart) }
+                    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        Box(Modifier.weight(1f)) { Screen(startApp, fromStart) }
+                        BottomBar(BarTab.DOWNLOADS) { openBarTab(it, BarTab.DOWNLOADS) }
+                    }
                 }
             }
         }
@@ -124,6 +135,12 @@ class OfflineActivity : ComponentActivity() {
     private fun checkOnline() {
         lifecycleScope.launch {
             online = withContext(Dispatchers.IO) { app.http.reachable() }
+            // The lock may have been set or changed since the app last asked.
+            if (online) {
+                withContext(Dispatchers.IO) { app.locks.refresh(app.downloads.all.value.map { it.meta.request.app }.toSet()) }
+                lockTick++
+                app.apps.refreshSessions()
+            }
             // Fill in anything that was queued or made while the server was away.
             if (online) app.downloads.enrichAll()
         }
@@ -131,6 +148,7 @@ class OfflineActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        lockTick++
         checkOnline()
     }
 
@@ -149,6 +167,20 @@ class OfflineActivity : ComponentActivity() {
         var tab by rememberSaveable { mutableStateOf(tabs.indexOfFirst { it.first == startApp }.coerceAtLeast(0)) }
         if (tab >= tabs.size) tab = 0
         val currentApp = tabs.getOrNull(tab)?.first ?: ""
+        LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(5_000); lockTick++ } }
+        // Apps whose downloads are locked now. Nothing of theirs is drawn below.
+        val locked = lockTick.let { appsWithDownloads.map { it.first }.filter { app.locks.isLocked(it) }.toSet() }
+        val unlocked = entries.filterNot { it.meta.request.app in locked }
+        // Using a section keeps it unlocked.
+        val inView by rememberUpdatedState(if (currentApp.isEmpty()) appsWithDownloads.map { it.first } else listOf(currentApp))
+        val touches = Modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    awaitPointerEvent(PointerEventPass.Initial)
+                    inView.forEach { app.locks.touch(it) }
+                }
+            }
+        }
         val manifest: AppManifest? = if (currentApp.isEmpty()) null else app.manifests.resolved(currentApp, tabs[tab].second)
         var section by rememberSaveable(currentApp) { mutableStateOf(manifest?.sections?.firstOrNull()?.id) }
         var openId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -157,7 +189,7 @@ class OfflineActivity : ComponentActivity() {
         var openShow by rememberSaveable { mutableStateOf<String?>(null) }
         var confirmMany by remember { mutableStateOf<Pair<String, List<DownloadStore.Entry>>?>(null) }
 
-        confirmMany?.let { (what, files) ->
+        confirmMany?.takeIf { (_, files) -> files.none { it.meta.request.app in locked } }?.let { (what, files) ->
             AlertDialog(
                 onDismissRequest = { confirmMany = null },
                 title = { Text("Delete") },
@@ -170,7 +202,7 @@ class OfflineActivity : ComponentActivity() {
             )
         }
 
-        confirm?.let { (e, a) ->
+        confirm?.takeIf { it.first.meta.request.app !in locked }?.let { (e, a) ->
             AlertDialog(
                 onDismissRequest = { confirm = null },
                 title = { Text(a.label) },
@@ -186,37 +218,43 @@ class OfflineActivity : ComponentActivity() {
         }
 
         // One title, everything about it. The page follows the chosen source.
-        val first = openId?.let { id -> entries.firstOrNull { it.meta.id == id } }
+        val first = openId?.let { id -> unlocked.firstOrNull { it.meta.id == id } }
         if (first != null) {
             val group = app.downloads.sourcesOf(first.meta.id).ifEmpty { listOf(first) }
             var chosen by rememberSaveable(openId) { mutableStateOf<String?>(null) }
             val opened = group.firstOrNull { it.meta.id == chosen } ?: group.first()
             BackHandler { openId = null }
-            Detail(opened, group, live, art, onBack = { openId = null }, onChoose = { chosen = it.meta.id }) { e, a ->
-                if (a.confirm) confirm = e to a else run(e, a)
+            Box(Modifier.fillMaxSize().then(touches)) {
+                Detail(opened, group, live, art, onBack = { openId = null }, onChoose = { chosen = it.meta.id }) { e, a ->
+                    if (a.confirm) confirm = e to a else run(e, a)
+                }
             }
             return
         }
 
         // One programme: its seasons and episodes.
-        val episodes = openShow?.let { wanted -> entries.filter { app.downloads.isEpisode(it) && showOf(it) == wanted } }
+        val episodes = openShow?.let { wanted -> unlocked.filter { app.downloads.isEpisode(it) && showOf(it) == wanted } }
         if (!episodes.isNullOrEmpty()) {
             BackHandler { openShow = null }
-            Show(episodes, live, art, onBack = { openShow = null }, onDeleteMany = { what, files -> confirmMany = what to files }) { e ->
-                confirm = e to ManifestAction("delete", "Delete from phone", "delete", confirm = true)
+            Box(Modifier.fillMaxSize().then(touches)) {
+                Show(episodes, live, art, onBack = { openShow = null }, onDeleteMany = { what, files -> confirmMany = what to files }) { e ->
+                    confirm = e to ManifestAction("delete", "Delete from phone", "delete", confirm = true)
+                }
             }
             return
         }
 
         // One creator's downloads.
-        val byCreator = creator?.let { name -> entries.filter { it.meta.request.section == "onlyfans" && creatorName(it) == name } }
+        val byCreator = creator?.let { name -> unlocked.filter { it.meta.request.section == "onlyfans" && creatorName(it) == name } }
         if (!byCreator.isNullOrEmpty()) {
             BackHandler { creator = null }
-            CreatorScreen(creator!!, byCreator, live, art, onBack = { creator = null }) { openId = it.meta.id }
+            Box(Modifier.fillMaxSize().then(touches)) {
+                CreatorScreen(creator!!, byCreator, live, art, onBack = { creator = null }) { openId = it.meta.id }
+            }
             return
         }
 
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().then(touches)) {
             Row(Modifier.fillMaxWidth().padding(16.dp, 16.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Downloads", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -230,14 +268,18 @@ class OfflineActivity : ComponentActivity() {
                     finish()
                 }) { Text("Go online") }
                 if (!online) TextButton(onClick = { checkOnline() }) { Text("Retry") }
-                TextButton(onClick = { startActivity(Intent(this@OfflineActivity, SettingsActivity::class.java)) }) { Text("Settings") }
             }
-            val running = entries.count { it.meta.state in ACTIVE }
-            val stopped = entries.count { it.meta.state in STOPPED && !it.meta.superseded }
+            val running = unlocked.count { it.meta.state in ACTIVE }
+            val stopped = unlocked.count { it.meta.state in STOPPED && !it.meta.superseded }
             if (running > 0 || stopped > 0) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (running > 0) PageButton("⏸  Pause all ($running)") { app.downloads.pauseAll() }
-                    if (stopped > 0) PageButton("▶  Resume all ($stopped)") { app.downloads.resumeAll() }
+                    if (running > 0) PageButton("⏸  Pause all ($running)") {
+                        if (locked.isEmpty()) app.downloads.pauseAll() else unlocked.filter { it.meta.state in ACTIVE }.forEach { app.downloads.pause(it.meta.id) }
+                    }
+                    if (stopped > 0) PageButton("▶  Resume all ($stopped)") {
+                        if (locked.isEmpty()) app.downloads.resumeAll()
+                        else unlocked.filter { it.meta.state in STOPPED && !it.meta.superseded }.forEach { app.downloads.start(it.meta.id, now = true) }
+                    }
                 }
             }
 
@@ -261,6 +303,19 @@ class OfflineActivity : ComponentActivity() {
                 }
             }
 
+            if (currentApp in locked) {
+                val name = manifests[currentApp]?.name ?: tabs[tab].second
+                Box(Modifier.weight(1f)) { LockPad(currentApp, name, app.locks) { lockTick++ } }
+                return@Column
+            }
+            if (currentApp.isEmpty() && locked.isNotEmpty()) {
+                val names = locked.joinToString(", ") { slug -> manifests[slug]?.name ?: tabs.first { it.first == slug }.second }
+                Text(
+                    "$names downloads are locked. Open that tab to unlock.", color = Color(0xFFAAAAAA), fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+
             val sections = manifest?.sections.orEmpty()
             if (sections.size > 1) {
                 LazyRow(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -272,7 +327,7 @@ class OfflineActivity : ComponentActivity() {
 
             val sec = sections.firstOrNull { it.id == section } ?: sections.firstOrNull()
             val known = sections.map { it.id }.toSet()
-            val shown = entries
+            val shown = unlocked
                 .filter { currentApp.isEmpty() || it.meta.request.app == currentApp }
                 .filter { e ->
                     if (sec == null || sections.size <= 1) true
@@ -295,7 +350,7 @@ class OfflineActivity : ComponentActivity() {
                     items(creators, key = { it.first }) { (name, list) -> CreatorTile(name, list, art) { creator = name } }
                 } else {
                     // One card per film, however many sources it has, and one per programme, however many episodes.
-                    items(shelfOf(shown, entries), key = { it.key }) { item ->
+                    items(shelfOf(shown, unlocked), key = { it.key }) { item ->
                         if (item.show != null) ShowCard(item.files, live, art) { openShow = item.show }
                         else {
                             val e = focusOf(item.files)
@@ -375,14 +430,17 @@ class OfflineActivity : ComponentActivity() {
         onDelete: (DownloadStore.Entry) -> Unit,
     ) {
         val seasons = files.groupBy { number(it, "season") }
+        // The whole programme, from whichever download has the fullest list.
+        val details = files.mapNotNull { it.meta.details }.maxByOrNull { it.episodes.size }
+        val listed = details?.episodes.orEmpty().groupBy { it.season }
         // Specials last.
-        val order = seasons.keys.sortedBy { if (it == 0) Int.MAX_VALUE else it }
+        val order = (seasons.keys + listed.keys).sortedBy { if (it == 0) Int.MAX_VALUE else it }
         var chosen by rememberSaveable(showOf(files.first())) { mutableStateOf<Int?>(null) }
-        val showing = chosen?.takeIf { it in seasons } ?: order.first()
+        val showing = chosen?.takeIf { it in order } ?: order.firstOrNull { it in seasons } ?: order.first()
         val name = showName(files)
-        val season = seasons.getValue(showing).sortedBy { number(it, "episode") }
+        val season = seasons[showing].orEmpty().sortedBy { number(it, "episode") }
 
-        val rows = season.map { e ->
+        val saved = season.map { e ->
             val now = live[e.meta.id]
             val picture = artwork(listOf(e), Enricher.THUMBNAIL, art)
             val watched = LocalPlayback.progressOf(app, e)?.takeIf { it.duration > 0 }?.let { (it.position / it.duration).toFloat().coerceIn(0f, 1f) }
@@ -394,12 +452,14 @@ class OfflineActivity : ComponentActivity() {
                 ).joinToString(" · ")
                 else -> listOfNotNull(stateLabel(e), e.meta.error?.takeIf { e.meta.state == DownloadState.QUEUED }).joinToString(" · ")
             }
+            val episode = number(e, "episode")
+            val info = listed[showing]?.firstOrNull { it.episode == episode }
             EpisodeView(
                 id = e.meta.id,
-                number = number(e, "episode"),
-                name = Enricher.meta(e, "episodeTitle") ?: e.meta.request.title,
-                released = Enricher.meta(e, "released"),
-                overview = Enricher.meta(e, "overview"),
+                number = episode,
+                name = Enricher.meta(e, "episodeTitle") ?: info?.title ?: e.meta.request.title,
+                released = Enricher.meta(e, "released") ?: info?.released,
+                overview = Enricher.meta(e, "overview") ?: info?.overview,
                 picture = picture,
                 status = statusOf(listOf(e), live),
                 note = note,
@@ -410,24 +470,37 @@ class OfflineActivity : ComponentActivity() {
                 onDelete = { onDelete(e) },
             )
         }
-        val seasonViews = order.map { n -> SeasonView(n, statusOf(seasons.getValue(n), live), seasons.getValue(n).size) }
+        val have = saved.map { it.number }.toSet()
+        val missing = listed[showing].orEmpty().filter { it.episode !in have }.map {
+            EpisodeView(
+                id = "missing:$showing:${it.episode}", number = it.episode, name = it.title ?: "Episode ${it.episode}",
+                released = it.released, overview = it.overview,
+            )
+        }
+        val rows = (saved + missing).sortedBy { it.number }
+        val seasonViews = order.map { n -> SeasonView(n, seasons[n]?.let { statusOf(it, live) }) }
         val seasonName = seasonViews.first { it.number == showing }.label
 
         StremioShowPage(
             title = name,
-            details = files.firstNotNullOfOrNull { it.meta.details },
-            poster = artwork(files, Enricher.POSTER, art, 1),
-            backdrop = artwork(files, Enricher.BACKDROP, art, 1),
+            details = details,
+            backdrop = artwork(files, Enricher.BACKDROP, art, 1) ?: artwork(files, Enricher.POSTER, art, 1),
             status = statusOf(files, live),
+            accent = accentOf(files.first()),
             seasons = seasonViews,
             showing = showing,
             onSeason = { chosen = it },
             episodes = rows,
             showActions = groupActions(files, "all") + PageAction("Delete show", danger = true) { onDeleteMany(name, files) },
-            seasonActions = groupActions(season, "season") + PageAction("Delete ${seasonName.lowercase()}", danger = true) { onDeleteMany("$name, $seasonName", season) },
+            seasonActions = if (season.isEmpty()) emptyList()
+            else groupActions(season, "season") + PageAction("Delete ${seasonName.lowercase()}", danger = true) { onDeleteMany("$name, $seasonName", season) },
             onBack = onBack,
         )
     }
+
+    /** The colour an app registered for itself (Stremio TV sends the viewer's accent). */
+    private fun accentOf(e: DownloadStore.Entry): Color? =
+        app.manifests.get(e.meta.request.app)?.color?.let { runCatching { Color(it.toColorInt()) }.getOrNull() }
 
     /** The titles with a source in [shown], each with ALL its sources, newest activity first. */
     private fun titlesOf(shown: List<DownloadStore.Entry>, all: List<DownloadStore.Entry>): List<List<DownloadStore.Entry>> {
@@ -660,7 +733,7 @@ class OfflineActivity : ComponentActivity() {
         }
 
         if (Enricher.meta(e, "kind") != null) {
-            StremioMoviePage(view, statusOf(listOf(e), liveAll), actions, onBack) { fromStart ->
+            StremioMoviePage(view, statusOf(listOf(e), liveAll), accentOf(e), actions, onBack) { fromStart ->
                 act(ManifestAction("resume", "Play", if (fromStart || view.resumeAt == null) "play" else "resume"))
             }
             return

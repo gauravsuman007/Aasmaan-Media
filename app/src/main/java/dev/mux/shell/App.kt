@@ -12,6 +12,8 @@ import android.provider.Settings
 import dev.mux.shell.direct.ScraperRuntime
 import dev.mux.shell.download.DownloadStore
 import dev.mux.shell.net.MuxHttp
+import dev.mux.shell.lock.AppLocks
+import dev.mux.shell.shell.MuxApps
 import dev.mux.shell.offline.ManifestStore
 import dev.mux.shell.player.ProgressStore
 import java.util.UUID
@@ -22,6 +24,8 @@ class App : Application() {
     lateinit var downloads: DownloadStore; private set
     lateinit var manifests: ManifestStore; private set
     lateinit var progress: ProgressStore; private set
+    val apps: MuxApps by lazy { MuxApps(this) }
+    val locks: AppLocks by lazy { AppLocks(this) }
     /** Resolves web links on this phone; builds nothing until first asked. */
     val scrapers: ScraperRuntime by lazy { ScraperRuntime(this) }
 

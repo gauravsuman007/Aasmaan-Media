@@ -36,6 +36,10 @@ import dev.mux.shell.BuildConfigLite
 import dev.mux.shell.app
 import dev.mux.shell.offline.OfflineActivity
 import dev.mux.shell.settings.SettingsActivity
+import dev.mux.shell.shell.BarTab
+import dev.mux.shell.shell.BottomBar
+import dev.mux.shell.shell.openBarTab
+import androidx.compose.ui.platform.ComposeView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,6 +53,8 @@ class MainActivity : ComponentActivity() {
 
     lateinit var web: WebView; private set
     private lateinit var frame: FrameLayout
+    private lateinit var root: LinearLayout
+    private lateinit var bar: ComposeView
     private lateinit var spinner: ProgressBar
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
@@ -71,7 +77,16 @@ class MainActivity : ComponentActivity() {
         frame.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         spinner = ProgressBar(this)
         frame.addView(spinner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        setContentView(frame)
+        bar = ComposeView(this).apply {
+            setContent { BottomBar(null) { openBarTab(it, null, slugOfPage()) } }
+        }
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+            addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        setContentView(root)
         keepClearOfSystemBars()
 
         CookieManager.getInstance().apply {
@@ -108,6 +123,7 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onPageCommitVisible(view: WebView, url: String?) {
+                hideLauncher(view)
                 loaded()
             }
 
@@ -116,6 +132,8 @@ class MainActivity : ComponentActivity() {
                 authTries = 0
                 loaded()
                 view.evaluateJavascript(BADGE_SCRIPT, null)
+                hideLauncher(view)
+                syncHiddenApps()
                 CookieManager.getInstance().flush()
                 // An app was just (re)loaded: anything that waited for a login can try again.
                 app.downloads.resumeAllWaiting()
@@ -205,6 +223,57 @@ class MainActivity : ComponentActivity() {
 
     private var authTries = 0
 
+    private fun slugOfPage(): String? {
+        val segments = currentUrl?.let { Uri.parse(it).pathSegments } ?: return null
+        return if (segments.size >= 2 && segments[0] == "app") segments[1] else null
+    }
+
+    /** The multiplexer's floating "back to the apps" button: the bottom bar's Apps replaces it. */
+    private fun hideLauncher(view: WebView) {
+        if (!app.http.isMuxUrl(view.url)) return
+        view.evaluateJavascript(
+            """(function(){if(document.getElementById("shell-no-launcher"))return;
+                var s=document.createElement("style");s.id="shell-no-launcher";
+                s.textContent="#mux-launcher{display:none!important}";
+                (document.head||document.documentElement).appendChild(s)})()""",
+            null,
+        )
+    }
+
+    /**
+     * One list of hidden apps for the native Apps screen and the multiplexer's
+     * web picker, which keeps its own in this origin's storage.
+     */
+    private fun syncHiddenApps() {
+        if (!::web.isInitialized || !app.http.isMuxUrl(web.url)) return
+        if (app.apps.hiddenDirty) {
+            val onPicker = web.url?.let { Uri.parse(it).path?.trimEnd('/') } == "/apps"
+            web.evaluateJavascript(
+                """(function(){try{var k="mux.device.v1";var s=JSON.parse(localStorage.getItem(k)||"{}");
+                    s.hidden=${app.apps.hiddenJson()};localStorage.setItem(k,JSON.stringify(s));return true}catch(e){return false}})()""",
+            ) { written ->
+                if (written == "true") {
+                    app.apps.hiddenDirty = false
+                    if (onPicker) web.reload()
+                }
+            }
+        } else {
+            web.evaluateJavascript(
+                """(function(){try{return JSON.parse(localStorage.getItem("mux.device.v1")||"{}").hidden||null}catch(e){return null}})()""",
+            ) { found ->
+                if (found != null && found.startsWith("[")) runCatching {
+                    val array = org.json.JSONArray(found)
+                    app.apps.adoptHidden((0 until array.length()).map { array.getString(it) })
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::web.isInitialized) app.apps.refreshSessions()
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private var painted = false
     private var blankDialog: AlertDialog? = null
@@ -216,7 +285,7 @@ class MainActivity : ComponentActivity() {
             .setTitle("The server isn't answering")
             .setMessage("The page has not loaded after 20 seconds.")
             .setPositiveButton("Retry") { _, _ -> web.stopLoading(); web.loadUrl(currentUrl ?: (app.prefs.muxUrl + "/")) }
-            .setNeutralButton("Downloads") { _, _ -> startActivity(Intent(this, OfflineActivity::class.java)) }
+            .setNeutralButton("Downloads") { _, _ -> openBarTab(BarTab.DOWNLOADS, null) }
             .setNegativeButton("Keep waiting") { _, _ -> watchForBlank() }
             .show()
     }
@@ -324,6 +393,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        syncHiddenApps()
         if (offlineShown) {
             offlineShown = false
             if (web.url == null) start(null)
@@ -360,7 +430,9 @@ class MainActivity : ComponentActivity() {
      * The insets are consumed so the page does not add the same space again.
      */
     private fun keepClearOfSystemBars() {
-        ViewCompat.setOnApplyWindowInsetsListener(frame) { v, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            // Out of the way of full-screen video and of the keyboard.
+            bar.visibility = if (customView != null || insets.isVisible(WindowInsetsCompat.Type.ime())) View.GONE else View.VISIBLE
             if (customView != null) {
                 v.setPadding(0, 0, 0, 0)
             } else {
@@ -385,7 +457,8 @@ class MainActivity : ComponentActivity() {
             c.hide(WindowInsetsCompat.Type.systemBars())
             c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         } else c.show(WindowInsetsCompat.Type.systemBars())
-        ViewCompat.requestApplyInsets(frame)
+        if (on) bar.visibility = View.GONE
+        ViewCompat.requestApplyInsets(root)
     }
 
     /** Run JS on the page; used to answer bridge calls asynchronously. */
