@@ -306,3 +306,16 @@ its own HTTP client, nothing of the server's sent). A release must carry an APK
 signed with the SAME key as the installed app, with a higher `versionCode`, and
 no "throwaway" in its name. Without the `SIGNING_KEYSTORE_BASE64` secret CI
 cannot publish one: re-sign its APK locally and attach that.
+
+## The Mac app (`macos/`)
+
+Same page contract and sidecar format as Android; change both together. Build
+with `macos/build.sh`, test with `macos/test.sh`. See `macos/README.md`.
+
+- The engine is `dlopen`ed so it can update alone. A change to `engine/shim.c`'s
+  exports needs a new ABI number there and in `Engine.swift`.
+- Never `DispatchQueue.main.sync` from anything the engine calls: the main thread
+  may be waiting on the engine (it deadlocked under Rosetta).
+- The player reads server files through `Proxy.swift`, so the password and cookies
+  never follow a redirect to a CDN.
+- `AASMAAN_SELFTEST` (with `AASMAAN_HOME`) drives the real app for testing.

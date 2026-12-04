@@ -1,0 +1,41 @@
+# Publishes a newer video engine when MPVKit releases one. The Mac app picks it
+# up by itself. Needs the repository secret MAC_UPDATE_KEY (the private half of
+# macos/update-key.pub). Never marked "latest": the Android updater reads that.
+name: mac-engine
+on:
+  schedule: [{ cron: "17 4 * * 1" }]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  engine:
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AASMAAN_SIGNING_KEY: ${{ secrets.MAC_UPDATE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find the newest libraries
+        id: v
+        run: |
+          [ -n "$AASMAAN_SIGNING_KEY" ] || { echo "::notice::MAC_UPDATE_KEY is not set"; exit 0; }
+          tag="$(gh api repos/mpvkit/MPVKit/releases/latest --jq .tag_name)"
+          case "$tag" in *[!0-9A-Za-z._-]*|"") exit 1;; esac
+          if gh release view "engine-$tag" >/dev/null 2>&1; then exit 0; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Build, check and publish
+        if: steps.v.outputs.tag != ''
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+          MAC_BUILD_ROOT: ${{ runner.temp }}/build
+          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+        run: |
+          macos/engine/build.sh "$TAG"
+          lib="$MAC_BUILD_ROOT/engine/$TAG/libmpv.dylib"
+          # It has to load, speak the app's ABI and start before anyone gets it.
+          python3 -c 'import ctypes,sys; l=ctypes.CDLL(sys.argv[1]); assert l.aasmaan_engine_abi()==1; l.mpv_create.restype=ctypes.c_void_p; h=ctypes.c_void_p(l.mpv_create()); assert h.value and l.mpv_initialize(h)>=0; l.mpv_terminate_destroy(h)' "$lib"
+          zip="$RUNNER_TEMP/libmpv-$TAG.engine.zip"
+          ditto -c -k "$lib" "$zip"
+          xcrun swift macos/sign.swift sign - "$zip"
+          gh release create "engine-$TAG" "$zip" "$zip.sig" --latest=false --title "Mac video engine $TAG" \
+            --notes "libmpv and FFmpeg (LGPL), from https://github.com/mpvkit/MPVKit/releases/tag/$TAG"
