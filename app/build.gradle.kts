@@ -12,8 +12,8 @@ android {
         applicationId = "aasmaan.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "0.13.9"
+        versionCode = 22
+        versionName = "0.14.0"
     }
 
     // CI passes the key that installed builds were signed with, so its APK
