@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.UserManager
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.serialization.Serializable
@@ -98,6 +99,13 @@ object Updater {
                 ?.map { it.toCharsString() }?.toSet().orEmpty()
         // Some versions return no certificates for a file; the installer still checks.
         if (certs(theirs).isNotEmpty() && certs(theirs) != certs(ours)) error("The release is signed with a different key")
+    }
+
+    /** A device policy (a work profile, say) forbids installs by apps. Nothing here can or should change that. */
+    fun blockedByAdmin(context: Context): Boolean {
+        val users = context.getSystemService(UserManager::class.java)
+        return users.hasUserRestriction(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES) ||
+            (Build.VERSION.SDK_INT >= 29 && users.hasUserRestriction(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY))
     }
 
     /**

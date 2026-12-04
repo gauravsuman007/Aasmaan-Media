@@ -226,9 +226,11 @@ class SettingsActivity : ComponentActivity() {
             if (!Updater.install(this@SettingsActivity, f)) status = "Allow installs from this app, then tap Install again"
         }
 
+        val blocked = Updater.blockedByAdmin(this@SettingsActivity)
+        if (blocked) Text("Updates can't be installed here: blocked by your device administrator.", color = Color(0xFFFFB74D))
         val release = found
         val ready = file
-        Button(enabled = !busy, onClick = {
+        Button(enabled = !busy && !(blocked && release != null), onClick = {
             when {
                 ready != null -> run { install(ready) }
                 release != null -> run {
