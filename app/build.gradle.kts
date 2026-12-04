@@ -5,15 +5,15 @@ plugins {
 }
 
 android {
-    namespace = "dev.mux.shell"
+    namespace = "aasmaan.player"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.mux.shell"
+        applicationId = "aasmaan.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.12.0"
+        versionCode = 20
+        versionName = "0.13.0"
     }
 
     // CI passes the key that installed builds were signed with, so its APK

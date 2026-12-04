@@ -7,7 +7,7 @@
         android:shortcutShortLabel="@string/downloads">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="dev.mux.shell"
-            android:targetClass="dev.mux.shell.offline.OfflineActivity" />
+            android:targetPackage="aasmaan.player"
+            android:targetClass="aasmaan.player.offline.OfflineActivity" />
     </shortcut>
 </shortcuts>

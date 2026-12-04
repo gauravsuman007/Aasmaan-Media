@@ -76,8 +76,8 @@ They go to the server's host ONLY (`MuxHttp.isMuxUrl`), never to a CDN:
 - A probe answering **401 is "wrong password", not "offline"**. The start-up
   check loads the page anyway so the prompt can appear.
 
-The app name is "Aasmaan Media". `applicationId` stays `dev.mux.shell` so an
-installed build updates in place.
+The app name is "Aasmaan Media". `applicationId` is `aasmaan.player` (since 0.13.0;
+it was `dev.mux.shell`). Changing it again installs a second app with no data.
 
 ## Video route: direct from the source, or through the server
 
