@@ -298,3 +298,11 @@ the first frame.
 YouTube.js script, falling back to the last one that worked. Route mode
 "direct" never falls back to the server. When nothing plays, the dialog offers
 the YouTube app; `Prefs.youtubeMode` can send every such video there.
+
+## Updates from GitHub (0.14.0)
+
+Settings > About checks this repository's latest release (`update/Updater.kt`,
+its own HTTP client, nothing of the server's sent). A release must carry an APK
+signed with the SAME key as the installed app, with a higher `versionCode`, and
+no "throwaway" in its name. Without the `SIGNING_KEYSTORE_BASE64` secret CI
+cannot publish one: re-sign its APK locally and attach that.

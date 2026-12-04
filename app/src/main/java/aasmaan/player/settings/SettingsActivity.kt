@@ -43,6 +43,7 @@ import aasmaan.player.web.MainActivity
 import aasmaan.player.shell.BarTab
 import aasmaan.player.shell.BottomBar
 import aasmaan.player.shell.openBarTab
+import aasmaan.player.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -199,9 +200,56 @@ class SettingsActivity : ComponentActivity() {
                 Text("Player changes apply to the next video.", color = Color(0xFF888888), fontSize = 12.sp)
                 Header("About")
                 Text("Aasmaan Media ${aasmaan.player.BuildConfigLite.VERSION}", color = Color.White)
+                UpdateControls()
                 Spacer(Modifier.height(40.dp))
             }
         }
+    }
+
+    @Composable
+    private fun UpdateControls() {
+        val scope = rememberCoroutineScope()
+        var status by remember { mutableStateOf("") }
+        var found by remember { mutableStateOf<Updater.Release?>(null) }
+        var file by remember { mutableStateOf<java.io.File?>(null) }
+        var busy by remember { mutableStateOf(false) }
+
+        fun run(work: suspend () -> Unit) {
+            busy = true
+            scope.launch {
+                runCatching { work() }.onFailure { status = "Update failed: ${it.message}" }
+                busy = false
+            }
+        }
+
+        fun install(f: java.io.File) {
+            if (!Updater.install(this@SettingsActivity, f)) status = "Allow installs from this app, then tap Install again"
+        }
+
+        val release = found
+        val ready = file
+        Button(enabled = !busy, onClick = {
+            when {
+                ready != null -> run { install(ready) }
+                release != null -> run {
+                    val f = withContext(Dispatchers.IO) { Updater.download(applicationContext, release) { status = "Downloading… $it%" } }
+                    file = f
+                    status = "Downloaded ${release.version}"
+                    install(f)
+                }
+                else -> run {
+                    status = "Checking…"
+                    val latest = withContext(Dispatchers.IO) { Updater.latest() }
+                    if (Updater.isNewer(latest.version, aasmaan.player.BuildConfigLite.VERSION) && latest.apk != null) {
+                        found = latest
+                        status = "Version ${latest.version} is available"
+                    } else {
+                        status = "You have the latest version"
+                    }
+                }
+            }
+        }) { Text(if (ready != null) "Install" else if (release != null) "Download and install" else "Check for updates") }
+        if (status.isNotEmpty()) Text(status, color = Color(0xFFBBBBBB))
     }
 
     @Composable
