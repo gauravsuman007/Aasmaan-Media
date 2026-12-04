@@ -156,6 +156,14 @@ class SettingsActivity : ComponentActivity() {
                     }
                 }
 
+                Header("YouTube videos")
+                listOf("app" to "Play in this app", "youtube" to "Open in the YouTube app").forEach { (k, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(p.youtubeMode == k, { p.youtubeMode = k; tick++ })
+                        Text(label, color = Color.White)
+                    }
+                }
+
                 Header("Video route")
                 Text(
                     if (app.http.isRemote()) "You're reaching the server by an Internet address." else "You're reaching the server on your home network.",

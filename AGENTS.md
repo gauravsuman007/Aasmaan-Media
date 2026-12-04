@@ -291,3 +291,10 @@ A `PlayRequest.nextUrl` answers `{title,label,thumbnail,play}`; `play` with
 the last 45 seconds, and the end of the file moves on by itself. With no server
 answer the next downloaded episode is used. The poster covers the picture until
 the first frame.
+
+## YouTube is looked up on the phone (0.12.0)
+
+`PlayRequest.ytId`/`ytBundles`: `ScraperRuntime.youtube` runs the server's
+YouTube.js script, falling back to the last one that worked. Route mode
+"direct" never falls back to the server. When nothing plays, the dialog offers
+the YouTube app; `Prefs.youtubeMode` can send every such video there.

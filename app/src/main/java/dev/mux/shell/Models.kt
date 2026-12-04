@@ -246,6 +246,9 @@ data class PlayRequest(
     val progressUrl: String? = null,
     /** Answers what the next episode is; see `player/NextEpisode.kt`. */
     val nextUrl: String? = null,
+    /** A YouTube video the phone looks up itself, with the script [ytBundles] lists. */
+    val ytId: String? = null,
+    val ytBundles: String? = null,
     /** Alternatives tried in order when the source fails to play. */
     val fallbacks: List<String> = emptyList(),
     /** Alternative routes, typically one "direct". See [RouteOption]. */

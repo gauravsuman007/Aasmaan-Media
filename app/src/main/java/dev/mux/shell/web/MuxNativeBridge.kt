@@ -64,7 +64,7 @@ class MuxNativeBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun capabilities(): String = if (!allowed()) "[]" else
-        """["download","play","external","offline","pip","subtitles","quality","clearkey","bottombar","audiourl"]"""
+        """["download","play","external","offline","pip","subtitles","quality","clearkey","bottombar","audiourl","ytlookup"]"""
 
     // ---- downloads ----------------------------------------------------------
 
@@ -311,6 +311,7 @@ class MuxNativeBridge(private val activity: MainActivity) {
             routes = r.routes.map { rt -> rt.copy(parts = rt.parts.map { it.copy(url = prefixed(it.url)!!) }) },
             progressUrl = prefixed(r.progressUrl),
             nextUrl = prefixed(r.nextUrl),
+            ytBundles = prefixed(r.ytBundles),
             download = r.download?.let { normalise(it.copy(app = it.app.ifBlank { slug })) },
         )
     }.getOrNull()
@@ -326,7 +327,12 @@ class MuxNativeBridge(private val activity: MainActivity) {
         }
         val r = parsed
         activity.runOnUiThread {
-            when (app.prefs.defaultPlayer) {
+            val video = r.ytId
+            if (video != null) {
+                // The lookup is the built-in player's, so "external" does not apply.
+                if (app.prefs.youtubeMode == "youtube") dev.mux.shell.player.YouTubeApp.open(activity, video)
+                else PlayerActivity.start(activity, r)
+            } else when (app.prefs.defaultPlayer) {
                 "external" -> ExternalPlayer.open(activity, r)
                 else -> PlayerActivity.start(activity, r)
             }

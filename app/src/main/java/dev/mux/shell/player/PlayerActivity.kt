@@ -389,6 +389,13 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
             val pos = globalPosition()
             // A direct link the source refused (expired, IP-bound, geo-blocked):
             // the server can still fetch it, so go there without asking.
+            if (routeId != null && app.prefs.routeMode == "direct") {
+                // "Direct only": a refused link is not an excuse to use the server.
+                val video = req.ytId
+                if (video != null) cannotPlayVideo(video, error.errorCodeName) { retryDirect(pos) }
+                else sourceFailed(error, pos)
+                return
+            }
             if (routeId != null) {
                 saveProgress()
                 routeId = null
@@ -406,6 +413,10 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
                 fallbackIndex++
                 toast("Source failed, trying another (${fallbackIndex + 1}/${req.fallbacks.size})")
                 load(pos)
+                return
+            }
+            req.ytId?.let { video ->
+                cannotPlayVideo(video, error.errorCodeName) { fallbackIndex = -1; load(pos) }
                 return
             }
             AlertDialog.Builder(this@PlayerActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -1028,7 +1039,7 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
         "direct" -> true
         // A web link through the server is relayed (and tunnelled) even at home.
         // A route the app marks preferred (a cached debrid link) is taken too.
-        else -> webLink() != null || req.routes.any { it.id == "direct" && it.preferred } || app.http.isRemote()
+        else -> req.ytId != null || webLink() != null || req.routes.any { it.id == "direct" && it.preferred } || app.http.isRemote()
     }
 
     /** The current title, when it is a web link this phone can try to resolve itself. */
@@ -1036,7 +1047,7 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
         if (req.live || req.parts.size != 1) null else WebLinks.parse(app.http.absolute(req.parts[0].url))
 
     private fun needsLookup(): Boolean =
-        !lookedUp && (webLink() != null || (req.directResolve != null && req.routes.none { it.id == "direct" }))
+        !lookedUp && ((req.ytId != null && req.routes.none { it.id == "direct" }) || webLink() != null || (req.directResolve != null && req.routes.none { it.id == "direct" }))
 
     private fun isLocal(url: String) =
         url.startsWith("content://") || url.startsWith("file://") ||
@@ -1058,10 +1069,13 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
         val asked = req
         val web = webLink()
         val url = asked.directResolve
+        val video = asked.ytId
+        if (video != null) showArt()
         loading.visibility = View.VISIBLE
         if (web != null) toast("Finding the direct source…")
         lifecycleScope.launch {
-            val found = if (web != null) app.scrapers.lookup(web, asked.parts[0].duration) else withContext(Dispatchers.IO) {
+            val found = if (video != null) app.scrapers.youtube(video, asked.ytBundles.orEmpty())
+            else if (web != null) app.scrapers.lookup(web, asked.parts[0].duration) else withContext(Dispatchers.IO) {
                 runCatching {
                     withTimeout(12_000) {
                         app.http.get(url!!, mapOf("Accept" to "application/json")).use { r ->
@@ -1078,11 +1092,40 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
                 routes = if (route != null) asked.routes.filter { it.id != "direct" } + route else asked.routes,
                 directUnavailable = if (route != null) null else found.reason ?: asked.directUnavailable,
             )
-            if (route == null && web != null && req.routes.none { it.id == "direct" }) {
+            if (route == null && video != null && app.prefs.routeMode == "direct") {
+                // "Direct only": nothing is streamed through the home server.
+                cannotPlayVideo(video, found.reason ?: "no direct link", then)
+                return@launch
+            }
+            if (route == null && (web != null || video != null) && req.routes.none { it.id == "direct" }) {
                 toast("Through the server: ${req.directUnavailable}")
             }
             then()
         }
+    }
+
+    /** Ask for fresh links and try again. */
+    private fun retryDirect(at: Double) {
+        req = req.copy(routes = req.routes.filter { it.id != "direct" })
+        routeId = null
+        startWithRoute(at)
+    }
+
+    private fun cannotPlayVideo(video: String, why: String, retry: () -> Unit) {
+        if (isFinishing || problemDialog?.isShowing == true) return
+        player.stop()
+        loading.visibility = View.GONE
+        problemDialog = dialog()
+            .setTitle("Can't play this video here")
+            .setMessage(
+                "No playable link could be got for it.\n\n$why" +
+                    if (app.prefs.routeMode == "direct") "\n\nPlaying through your server is off (Settings, Video route)." else "",
+            )
+            .setCancelable(false)
+            .setPositiveButton("Open in YouTube") { _, _ -> YouTubeApp.open(this, video); finish() }
+            .setNeutralButton("Retry") { _, _ -> retry() }
+            .setNegativeButton("Close") { _, _ -> finish() }
+            .show()
     }
 
     private fun startWithRoute(restoreAt: Double?) {

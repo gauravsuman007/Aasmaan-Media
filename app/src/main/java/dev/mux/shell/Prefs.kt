@@ -46,6 +46,11 @@ class Prefs(context: Context) {
      * server is reached by an Internet address, through it on the LAN;
      * "server" = always through the server; "direct" = direct whenever offered.
      */
+    /** "app" plays YouTube videos in the built-in player; "youtube" opens the YouTube app. */
+    var youtubeMode: String
+        get() = sp.getString("youtubeMode", "app") ?: "app"
+        set(v) = sp.edit { putString("youtubeMode", v) }
+
     var routeMode: String
         get() = sp.getString("routeMode", "auto") ?: "auto"
         set(v) = sp.edit { putString("routeMode", v) }

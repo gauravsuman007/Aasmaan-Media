@@ -26,6 +26,7 @@ import kotlinx.serialization.Serializable
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -53,6 +54,8 @@ data class Resolved(
     val headers: Map<String, String> = emptyMap(),
     val server: String? = null,
     val error: String? = null,
+    /** The sound, when it is served apart from the picture. */
+    val audio: String? = null,
 )
 
 /**
@@ -75,10 +78,10 @@ class ScraperRuntime(private val app: App) {
     private val main = Handler(Looper.getMainLooper())
 
     /** A direct route for [link], or why there is none. Never throws, apart from cancellation. */
-    suspend fun lookup(link: WebLink, duration: Double?): DirectLookup {
+    suspend fun lookup(link: WebLink, duration: Double?, pinned: ScraperBundle? = null): DirectLookup {
         val started = System.currentTimeMillis()
         return try {
-            withTimeout(TIMEOUT_MS) { resolve(link, duration) }.also {
+            withTimeout(TIMEOUT_MS) { resolve(link, duration, pinned) }.also {
                 Log.i(TAG, "${link.scraper}: ${it.route?.label ?: it.reason} after ${System.currentTimeMillis() - started} ms")
             }
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
@@ -92,8 +95,25 @@ class ScraperRuntime(private val app: App) {
         }
     }
 
-    private suspend fun resolve(link: WebLink, duration: Double?): DirectLookup {
-        val bundles = withContext(Dispatchers.IO) { bundlesAt(link.bundles) }
+    /**
+     * A YouTube video, looked up on this phone with the server's current
+     * YouTube.js. When a new version fails, the one that last worked here is
+     * tried, so an upstream release that breaks does not take trailers with it.
+     */
+    suspend fun youtube(id: String, bundles: String): DirectLookup {
+        val list = bundles.toHttpUrlOrNull() ?: return DirectLookup(reason = "no lookup address")
+        val link = WebLink("youtube", id, "", "", "", null, null, list)
+        val first = lookup(link, null)
+        if (first.route != null) return first
+        val good = app.prefs.getBlob(GOOD)?.takeIf { Regex("^[0-9a-f]{64}$").matches(it) } ?: return first
+        val kept = File(File(app.filesDir, "scraper-bundles"), "$good.js")
+        if (good == loaded || !kept.exists()) return first
+        val second = lookup(link, null, ScraperBundle(BRIDGE, good, "", listOf(ScraperInfo("youtube", true))))
+        return if (second.route != null) second else first
+    }
+
+    private suspend fun resolve(link: WebLink, duration: Double?, pinned: ScraperBundle?): DirectLookup {
+        val bundles = if (pinned != null) listOf(pinned) else withContext(Dispatchers.IO) { bundlesAt(link.bundles) }
         val bundle = bundles.firstOrNull { b -> b.scrapers.any { it.id == link.scraper } }
             ?: return DirectLookup(reason = "update this scraper on your server to play it directly")
         if (bundle.bridge != BRIDGE) return DirectLookup(reason = "these scrapers need a newer app")
@@ -129,8 +149,17 @@ class ScraperRuntime(private val app: App) {
         val headers = if (found.headers.keys.any { it.equals("User-Agent", true) }) found.headers
         else found.headers + ("User-Agent" to userAgent)
         val label = listOfNotNull(link.scraper, found.server).joinToString(" · ")
-        val mime = if (found.kind == "hls") "application/vnd.apple.mpegurl" else null
-        return DirectLookup(RouteOption("direct", label, listOf(PlayPart(url, duration = duration, mime = mime, headers = headers))))
+        val mime = if (found.kind == "hls") "application/vnd.apple.mpegurl" else if (found.kind == "mp4") "video/mp4" else null
+        val youtube = link.scraper == "youtube"
+        if (youtube) app.prefs.putBlob(GOOD, bundle.sha256)
+        return DirectLookup(
+            RouteOption(
+                "direct",
+                if (youtube) listOfNotNull("YouTube", found.server).joinToString(" · ") else label,
+                listOf(PlayPart(url, duration = duration, mime = mime, headers = headers, audioUrl = found.audio)),
+                preferred = youtube,
+            ),
+        )
     }
 
     private fun bundlesAt(url: HttpUrl): List<ScraperBundle> =
@@ -266,6 +295,7 @@ class ScraperRuntime(private val app: App) {
 
     private companion object {
         const val TAG = "ScraperRuntime"
+        const val GOOD = "youtubeScript"
         const val BRIDGE = 1
         const val TIMEOUT_MS = 45_000L
         const val MAX_BODY = 12L * 1024 * 1024
