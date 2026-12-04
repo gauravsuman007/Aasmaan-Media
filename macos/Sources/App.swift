@@ -40,12 +40,12 @@ struct ShellView: View {
                     bar("Apps", "square.grid.2x2", .apps) { AppDelegate.shared?.show(.apps) }
                     bar("Downloads", "arrow.down.circle", .downloads) { AppDelegate.shared?.show(.downloads) }
                     bar("Settings", "gearshape", .settings) { AppDelegate.shared?.show(.settings) }
-                }.background(Palette.c(0x0C0B0D))
+                }.padding(6).background(Palette.c(0x0C0B0D)).overlay(alignment: .top) { Palette.border.opacity(0.5).frame(height: 1) }
             }
-        }.background(Color.black)
+        }.background(Color.black).buttonStyle(ThemeButton()).tint(Palette.primary).environment(\.colorScheme, .dark)
     }
     private func bar(_ t: String, _ icon: String, _ tab: Tab, _ f: @escaping () -> Void) -> some View {
-        Button(action: f) { HStack { Image(systemName: icon); Text(t) }.frame(maxWidth: .infinity).padding(.vertical, 8).contentShape(Rectangle()) }
+        Button(action: f) { HStack { Image(systemName: icon); Text(t) }.font(.system(size: 13, weight: .semibold)).frame(maxWidth: .infinity).padding(.vertical, 8).background(m.tab == tab ? Palette.primary.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle()) }
             .buttonStyle(.plain).foregroundStyle(m.tab == tab ? Palette.primary : Palette.foreground)
     }
 }
@@ -56,7 +56,7 @@ struct AppsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading) {
-                HStack { Text("Apps").font(.title.bold()); Spacer(); Button(editing ? "Done" : "Show / hide") { editing.toggle() } }
+                HStack { Text("Apps").font(.title.bold()).foregroundStyle(Palette.strong); Spacer(); Button(editing ? "Done" : "Show / hide") { editing.toggle() } }
                 if apps.list.isEmpty { Text("No app list yet. The multiplexer needs to be reachable and recent enough to give one.") }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 14, alignment: .top)], spacing: 14) {
                     ForEach(apps.list.filter { editing || !apps.hidden.contains($0.slug) }) { a in
@@ -89,35 +89,65 @@ struct SettingsView: View {
     @State private var tick = 0
     private let p = Prefs.shared
     private func bind<T>(_ get: @escaping () -> T, _ set: @escaping (T) -> Void) -> Binding<T> { Binding(get: { _ = tick; return get() }, set: { set($0); tick += 1 }) }
-    private func toggle(_ t: String, _ k: ReferenceWritableKeyPath<Prefs, Bool>) -> some View { Toggle(t, isOn: bind({ p[keyPath: k] }, { p[keyPath: k] = $0 })) }
-    private func note(_ t: String) -> some View { Text(t).font(.caption).foregroundStyle(.secondary) }
+    private func toggle(_ t: String, _ k: ReferenceWritableKeyPath<Prefs, Bool>) -> some View { row(t, bind({ p[keyPath: k] }, { p[keyPath: k] = $0 })) }
+    /// Label on the left, switch at the right edge.
+    private func row(_ t: String, _ on: Binding<Bool>) -> some View {
+        HStack { Text(t); Spacer(); Toggle(t, isOn: on).labelsHidden().toggleStyle(.switch) }
+    }
+    private func choice<C: View>(_ t: String, _ value: Binding<String>, @ViewBuilder _ options: () -> C) -> some View {
+        HStack { Text(t); Spacer(); Picker(t, selection: value, content: options).labelsHidden().fixedSize() }
+    }
+    private func note(_ t: String) -> some View { Text(t).font(.caption).foregroundStyle(Palette.mutedText).fixedSize(horizontal: false, vertical: true) }
+    private var firstRun: Bool { p.muxUrl.isEmpty }
 
     var body: some View {
-        Form {
-            Section(p.muxUrl.isEmpty ? "Welcome to Aasmaan Media" : "Multiplexer") {
-                TextField("Address (https://… over the Internet)", text: $url)
-                note("Password protection (HTTP auth): leave blank if the server has none")
-                TextField("Username", text: $user)
-                SecureField("Password", text: $pass)
-                if url.hasPrefix("http://") && !user.isEmpty { Text("Over plain http the password crosses the Internet readable by anyone on the way. Use https.").font(.caption).foregroundStyle(.orange) }
-                HStack { Button(p.muxUrl.isEmpty ? "Connect" : "Save") { connect() }; Text(status) }
+        ScrollView {
+            VStack(spacing: 16) {
+                VStack(spacing: 6) {
+                    Text(firstRun ? "Welcome to Aasmaan Media" : "Settings").font(.system(size: 26, weight: .bold)).foregroundStyle(Palette.strong)
+                    if firstRun { note("Enter your server's address to get started.") }
+                }.padding(.top, firstRun ? 24 : 4)
+                server
+                downloads
+                playback
+                about
             }
-            Section("Downloads") {
-                let _ = tick
-                Text("Folder: \(Downloads.shared.root.path)")
-                note("Inside it: <App>/<section>/<title>/files")
-                HStack {
-                    Button("Choose folder") { let o = NSOpenPanel(); o.canChooseDirectories = true; o.canChooseFiles = false; o.canCreateDirectories = true; if o.runModal() == .OK { p.downloadFolder = o.url?.path; Downloads.shared.rescan(); tick += 1 } }
-                    if p.downloadFolder != nil { Button("Use app storage") { p.downloadFolder = nil; Downloads.shared.rescan(); tick += 1 } }
-                    Button("Rescan") { Downloads.shared.rescan() }
-                }
-                Toggle("Unmetered networks only (not on hotspots or Low Data Mode)", isOn: bind({ p.unmeteredOnly }, { p.unmeteredOnly = $0; Downloads.shared.networkChanged() }))
+            .frame(maxWidth: 600).padding(20).frame(maxWidth: .infinity)
+        }
+        .background(Palette.background).foregroundStyle(Palette.foreground)
+    }
+
+    private var server: some View {
+        Panel(title: "Server") {
+            ThemeField(label: "Address", prompt: "https://… over the Internet", text: $url, submit: connect)
+            note("Password protection (HTTP auth): leave blank if the server has none.")
+            ThemeField(label: "Username", prompt: "Optional", text: $user, submit: connect)
+            ThemeField(label: "Password", prompt: "Optional", text: $pass, secure: true, submit: connect)
+            if url.hasPrefix("http://") && !user.isEmpty { Text("Over plain http the password crosses the Internet readable by anyone on the way. Use https.").font(.caption).foregroundStyle(.orange) }
+            HStack(spacing: 12) { Button(p.muxUrl.isEmpty ? "Connect" : "Save", action: connect).buttonStyle(ThemeButton(primary: true)); Text(status) }
+        }
+    }
+
+    private var downloads: some View {
+        Panel(title: "Downloads") {
+            let _ = tick
+            Text("Folder: \(Downloads.shared.root.path)").textSelection(.enabled)
+            note("Inside it: <App>/<section>/<title>/files")
+            HStack {
+                Button("Choose folder") { let o = NSOpenPanel(); o.canChooseDirectories = true; o.canChooseFiles = false; o.canCreateDirectories = true; if o.runModal() == .OK { p.downloadFolder = o.url?.path; Downloads.shared.rescan(); tick += 1 } }
+                if p.downloadFolder != nil { Button("Use app storage") { p.downloadFolder = nil; Downloads.shared.rescan(); tick += 1 } }
+                Button("Rescan") { Downloads.shared.rescan() }
             }
-            Section("Playback") {
-                Picker("Default player", selection: bind({ p.defaultPlayer }, { p.defaultPlayer = $0 })) { Text("Built-in player").tag("builtin"); Text("External app (VLC, IINA)").tag("external"); Text("The app's own web player").tag("web") }
-                Picker("YouTube videos", selection: bind({ p.youtubeMode }, { p.youtubeMode = $0 })) { Text("Play in this app").tag("app"); Text("Open on youtube.com").tag("youtube") }
+            row("Unmetered networks only (not on hotspots or Low Data Mode)", bind({ p.unmeteredOnly }, { p.unmeteredOnly = $0; Downloads.shared.networkChanged() }))
+        }
+    }
+
+    private var playback: some View {
+        Panel(title: "Playback") {
+                choice("Default player", bind({ p.defaultPlayer }, { p.defaultPlayer = $0 })) { Text("Built-in player").tag("builtin"); Text("External app (VLC, IINA)").tag("external"); Text("The app's own web player").tag("web") }
+                choice("YouTube videos", bind({ p.youtubeMode }, { p.youtubeMode = $0 })) { Text("Play in this app").tag("app"); Text("Open on youtube.com").tag("youtube") }
                 note(Http.shared.isRemote ? "You're reaching the server by an Internet address." : "You're reaching the server on your home network.")
-                Picker("Video route", selection: bind({ p.routeMode }, { p.routeMode = $0 })) { Text("Automatic: straight from the source when away").tag("auto"); Text("Always straight from the source when it allows").tag("direct"); Text("Always through the server").tag("server") }
+                choice("Video route", bind({ p.routeMode }, { p.routeMode = $0 })) { Text("Automatic: straight from the source when away").tag("auto"); Text("Always straight from the source when it allows").tag("direct"); Text("Always through the server").tag("server") }
                 note("Direct skips your home connection and the VPN. You can switch per video from the player's route button.")
                 toggle("Hardware video decoding (VideoToolbox)", \.hardwareDecoding)
                 toggle("Swipe left half for brightness", \.gestureBrightness)
@@ -125,12 +155,15 @@ struct SettingsView: View {
                 toggle("Swipe sideways to seek", \.gestureSeek)
                 toggle("Keep playing when minimised", \.backgroundPlay)
                 toggle("Float on top when you switch away", \.autoPip)
-                Stepper("Skip step: \(p.seekStep)s", value: bind({ p.seekStep }, { p.seekStep = $0 }), in: 5...60, step: 5)
-                TextField("Preferred audio language (e.g. en)", text: bind({ p.audioLang }, { p.audioLang = $0.trimmingCharacters(in: .whitespaces) }))
-                TextField("Preferred subtitle language", text: bind({ p.subLang }, { p.subLang = $0.trimmingCharacters(in: .whitespaces) }))
+                HStack { Text("Skip step: \(p.seekStep)s"); Spacer(); Stepper("Skip step", value: bind({ p.seekStep }, { p.seekStep = $0 }), in: 5...60, step: 5).labelsHidden() }
+                ThemeField(label: "Preferred audio language", prompt: "e.g. en", text: bind({ p.audioLang }, { p.audioLang = $0.trimmingCharacters(in: .whitespaces) }))
+                ThemeField(label: "Preferred subtitle language", prompt: "e.g. en", text: bind({ p.subLang }, { p.subLang = $0.trimmingCharacters(in: .whitespaces) }))
                 note("Player changes apply to the next video. Keys: space, ←/→, ↑/↓, F full screen, P floating, L lock, +/− zoom, 0 reset.")
-            }
-            Section("About") {
+                    }
+    }
+
+    private var about: some View {
+        Panel(title: "About") {
                 Text("Aasmaan Media \(appVersion) · video engine \(Engine.lib?.version ?? "unavailable")")
                 toggle("Check for updates automatically", \.autoUpdate)
                 HStack {
@@ -138,8 +171,7 @@ struct SettingsView: View {
                     Text(updater.status)
                 }
                 if !updater.engineStatus.isEmpty { note(updater.engineStatus) }
-            }
-        }.formStyle(.grouped)
+        }
     }
     private func connect() {
         var a = url.trimmingCharacters(in: .whitespaces)

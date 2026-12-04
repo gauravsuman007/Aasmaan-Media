@@ -5,7 +5,8 @@ import AppKit
 enum Palette {
     static func c(_ h: UInt32) -> Color { Color(.sRGB, red: Double(h >> 16 & 255) / 255, green: Double(h >> 8 & 255) / 255, blue: Double(h & 255) / 255) }
     static let background = c(0x121113), foreground = c(0xC1C1C1), strong = c(0xF2F2F2), primary = c(0xE78A53), muted = c(0x222222)
-    static let mutedText = c(0x888888), danger = c(0xF87171), imdb = c(0xF5C518), ofAccent = c(0x38BDF8)
+    static let panel = c(0x1B1A1D), control = c(0x2B292E), field = c(0x0E0D0F), border = c(0x4A474F)
+    static let hint = c(0x6A6770), mutedText = c(0x888888), danger = c(0xF87171), imdb = c(0xF5C518), ofAccent = c(0x38BDF8)
     static func hex(_ s: String?) -> Color? { guard let s, s.hasPrefix("#"), s.count == 7, let v = UInt32(s.dropFirst(), radix: 16) else { return nil }; return c(v) }
 }
 
@@ -118,14 +119,14 @@ struct OfflineView: View {
         }.padding(16)
     }
     private func chip(_ t: String, _ on: Bool, _ color: Color?, _ f: @escaping () -> Void) -> some View {
-        Button(action: f) { HStack(spacing: 6) { if let color { Circle().fill(color).frame(width: 8, height: 8) }; Text(t) }.padding(.horizontal, 12).padding(.vertical, 5).background(on ? Palette.primary.opacity(0.35) : Palette.muted, in: Capsule()) }.buttonStyle(.plain)
+        Button(action: f) { HStack(spacing: 6) { if let color { Circle().fill(color).frame(width: 8, height: 8) }; Text(t) }.padding(.horizontal, 12).padding(.vertical, 5).background(on ? Palette.primary.opacity(0.35) : Palette.control, in: Capsule()).overlay(Capsule().strokeBorder(on ? Palette.primary : Palette.border)).contentShape(Capsule()) }.buttonStyle(.plain)
     }
     private func lockPad(_ app: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "lock.fill").font(.largeTitle)
             Text("\(name(app)) downloads are locked")
-            SecureField("PIN", text: $pin).frame(width: 180).onSubmit { submit(app) }
-            Button("Unlock") { submit(app) }
+            ThemeField(label: "", prompt: "PIN", text: $pin, secure: true, submit: { submit(app) }).frame(width: 200)
+            Button("Unlock") { submit(app) }.buttonStyle(ThemeButton(primary: true))
             Text(pinError).foregroundStyle(Palette.danger)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -208,7 +209,7 @@ struct OfflineView: View {
 
     // MARK: pages
 
-    private func back(_ f: @escaping () -> Void) -> some View { Button("‹ Downloads", action: f).buttonStyle(.plain) }
+    private func back(_ f: @escaping () -> Void) -> some View { Button("‹ Downloads", action: f) }
     private func hero(_ image: NSImage?) -> some View {
         Group { if let image { Color.clear.frame(height: 260).overlay { Image(nsImage: image).resizable().scaledToFill().opacity(0.6) }.clipped() } }
     }
@@ -269,7 +270,7 @@ struct OfflineView: View {
                         if let tags = d?.tags, !tags.isEmpty { Text(tags.joined(separator: " · ")).font(.caption) }
                         HStack {
                             if LocalPlayback.playable(src) {
-                                Button(resume.map { $0 > 30 ? "Resume \(clock($0))" : "Play" } ?? "Play") { play(src, fromStart: false) }.buttonStyle(.borderedProminent).tint(Palette.primary)
+                                Button(resume.map { $0 > 30 ? "Resume \(clock($0))" : "Play" } ?? "Play") { play(src, fromStart: false) }.buttonStyle(ThemeButton(primary: true))
                                 if (resume ?? 0) > 30 { Button("Start over") { play(src, fromStart: true) } }
                             }
                         }
