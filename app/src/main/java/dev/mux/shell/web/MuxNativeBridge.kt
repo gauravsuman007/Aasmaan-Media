@@ -64,7 +64,7 @@ class MuxNativeBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun capabilities(): String = if (!allowed()) "[]" else
-        """["download","play","external","offline","pip","subtitles","quality","clearkey","bottombar"]"""
+        """["download","play","external","offline","pip","subtitles","quality","clearkey","bottombar","audiourl"]"""
 
     // ---- downloads ----------------------------------------------------------
 

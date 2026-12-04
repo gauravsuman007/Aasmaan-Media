@@ -22,6 +22,8 @@ import androidx.media3.exoplayer.drm.DrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import dev.mux.shell.PlayRequest
 import dev.mux.shell.app
@@ -103,7 +105,7 @@ object PlayerEngine {
             .build()
 
         return ExoPlayer.Builder(ctx, renderers)
-            .setMediaSourceFactory(mediaSources)
+            .setMediaSourceFactory(JoinedAudio(mediaSources))
             .setTrackSelector(trackSelector)
             .setLoadControl(load)
             .setAudioAttributes(
@@ -123,6 +125,15 @@ object PlayerEngine {
                     }
                 })
             }
+    }
+
+    /** An item tagged with a sound address plays its picture and that, as one. */
+    private class JoinedAudio(private val inner: MediaSource.Factory) : MediaSource.Factory by inner {
+        override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+            val picture = inner.createMediaSource(mediaItem)
+            val sound = mediaItem.localConfiguration?.tag as? String ?: return picture
+            return MergingMediaSource(picture, inner.createMediaSource(MediaItem.fromUri(sound)))
+        }
     }
 
     private fun applyBoost() {
@@ -168,6 +179,7 @@ object PlayerEngine {
                         .build(),
                 )
             mimeOf(part.url, part.mime)?.let(b::setMimeType)
+            part.audioUrl?.let(b::setTag)
             if (r.clearKeys.isNotEmpty()) b.setDrmConfiguration(MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID).build())
             if (r.live) b.setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(8_000).build())
             if (i == 0 && r.subtitles.isNotEmpty()) {

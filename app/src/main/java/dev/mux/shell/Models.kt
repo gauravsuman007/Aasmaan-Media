@@ -215,6 +215,8 @@ data class PlayPart(
     val duration: Double? = null,
     val title: String? = null,
     val mime: String? = null,
+    /** The sound, when the source serves it apart from the picture (YouTube). */
+    val audioUrl: String? = null,
     /** Per-part request headers (a direct source that wants a Referer, say). */
     val headers: Map<String, String> = emptyMap(),
 )
