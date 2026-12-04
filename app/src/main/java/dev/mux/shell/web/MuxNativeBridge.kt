@@ -310,6 +310,7 @@ class MuxNativeBridge(private val activity: MainActivity) {
             statusUrl = prefixed(r.statusUrl),
             routes = r.routes.map { rt -> rt.copy(parts = rt.parts.map { it.copy(url = prefixed(it.url)!!) }) },
             progressUrl = prefixed(r.progressUrl),
+            nextUrl = prefixed(r.nextUrl),
             download = r.download?.let { normalise(it.copy(app = it.app.ifBlank { slug })) },
         )
     }.getOrNull()

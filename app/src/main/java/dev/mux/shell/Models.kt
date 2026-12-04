@@ -242,6 +242,8 @@ data class PlayRequest(
     val headers: Map<String, String> = emptyMap(),
     /** POSTed `[{key, position, duration, at}]` while playing and when leaving. */
     val progressUrl: String? = null,
+    /** Answers what the next episode is; see `player/NextEpisode.kt`. */
+    val nextUrl: String? = null,
     /** Alternatives tried in order when the source fails to play. */
     val fallbacks: List<String> = emptyList(),
     /** Alternative routes, typically one "direct". See [RouteOption]. */

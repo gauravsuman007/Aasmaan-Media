@@ -179,6 +179,10 @@ class MainActivity : ComponentActivity() {
                 return false
             }
 
+            // The WebView's own stand-in for a video with no poster is a large grey play button.
+            override fun getDefaultVideoPoster(): android.graphics.Bitmap =
+                android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
                 customView = view
                 customCallback = callback

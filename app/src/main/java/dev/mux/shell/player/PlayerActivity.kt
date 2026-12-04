@@ -17,6 +17,7 @@ import android.util.Rational
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.SeekBar
@@ -51,6 +52,7 @@ import dev.mux.shell.MuxJson
 import dev.mux.shell.net.MuxHttp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -160,6 +162,7 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
         playerView.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, orr, ob ->
             if (r - l != orr - ol || b - t != ob - ot) playerView.post { gestures.relayout() }
         }
+        findViewById<View>(R.id.up_next).setOnClickListener { playNext() }
         startWithRoute(savedInstanceState?.getDouble("pos"))
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -236,6 +239,10 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
             seekGlobal(at)
             startedAt = at
             showResumeChip(at)
+        }
+        if (restoreAt == null) {
+            forgetNext()
+            showArt()
         }
         player.setPlaybackSpeed(speed)
         player.playWhenReady = true
@@ -346,8 +353,9 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
             if (state == Player.STATE_READY) everReady = true
             if (state == Player.STATE_ENDED) {
                 saveProgress(ended = true)
-                if (sleepEndOfFile) sleepEndOfFile = false
-                showControls(keep = true)
+                val stop = sleepEndOfFile
+                sleepEndOfFile = false
+                if (!stop && hasNext()) playNext() else showControls(keep = true)
             }
         }
 
@@ -358,6 +366,10 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
                 toast("Sleep timer: paused")
             }
             updatePartLabel()
+        }
+
+        override fun onRenderedFirstFrame() {
+            findViewById<View>(R.id.art).visibility = View.GONE
         }
 
         override fun onVideoSizeChanged(size: VideoSize) {
@@ -492,6 +504,7 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
     private val tick = object : Runnable {
         override fun run() {
             if (!scrubbing) renderTime()
+            renderUpNext()
             renderDownloadWait()
             if (growingId() != null) renderRoute()
             if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) {
@@ -507,6 +520,104 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
             }
             ui.postDelayed(this, 500)
         }
+    }
+
+    // ---- the title's art while it loads --------------------------------------------
+
+    private fun showArt() {
+        val view = findViewById<ImageView>(R.id.art)
+        view.setImageDrawable(null)
+        view.visibility = View.GONE
+        val asked = req
+        val url = asked.poster ?: return
+        view.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val picture = withContext(Dispatchers.IO) { NextEpisode.bitmap(app, url) }
+            if (req.poster == asked.poster && picture != null) view.setImageBitmap(picture)
+        }
+    }
+
+    // ---- the next episode ------------------------------------------------------------
+
+    private var upNext: UpNext? = null
+    private var nextJob: Job? = null
+    private var nextAsked = false
+    /** Wanted before it had arrived: start it the moment it does. */
+    private var nextWanted = false
+
+    private fun forgetNext() {
+        nextJob?.cancel()
+        upNext = null
+        nextAsked = false
+        nextWanted = false
+        findViewById<View>(R.id.up_next).visibility = View.GONE
+    }
+
+    private fun hasNext() = !req.live && (upNext != null || req.nextUrl != null || req.downloadId != null)
+
+    private fun fetchNext() {
+        if (nextAsked) return
+        nextAsked = true
+        val asked = req
+        nextJob = lifecycleScope.launch {
+            val found = withContext(Dispatchers.IO) { NextEpisode.find(app, asked) }
+            upNext = found
+            if (!nextWanted) return@launch
+            nextWanted = false
+            if (found != null) playNext() else {
+                loading.visibility = View.GONE
+                showControls(keep = true)
+            }
+        }
+    }
+
+    private fun playNext() {
+        val next = upNext
+        if (next == null) {
+            if (nextAsked && nextJob?.isCompleted == true) {
+                // Asked, and there is none.
+                showControls(keep = true)
+                return
+            }
+            nextWanted = true
+            loading.visibility = View.VISIBLE
+            fetchNext()
+            return
+        }
+        // Moving on counts as having watched this one.
+        saveProgress(ended = true)
+        req = next.request
+        pending = MuxJson.encodeToString(PlayRequest.serializer(), req)
+        fallbackIndex = -1
+        qualityIndex = -1
+        routeId = null
+        resumeChip.visibility = View.GONE
+        gestures.reset()
+        // Not the old picture's end while the new source is looked up.
+        player.stop()
+        player.clearMediaItems()
+        startWithRoute(null)
+    }
+
+    /** The card over the last stretch of an episode. */
+    private fun renderUpNext() {
+        val card = findViewById<View>(R.id.up_next)
+        val total = totalDuration()
+        val left = total - globalPosition()
+        val near = !req.live && total > 120 && player.playbackState != Player.STATE_IDLE
+        if (near && left <= UP_NEXT_SECONDS + 15) fetchNext()
+        val next = upNext
+        val inPip = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode
+        val show = near && next != null && left <= UP_NEXT_SECONDS && !locked && !inPip
+        if (show && card.visibility != View.VISIBLE) {
+            findViewById<ImageView>(R.id.up_next_art).apply {
+                setImageBitmap(next!!.art)
+                visibility = if (next.art == null) View.GONE else View.VISIBLE
+            }
+            findViewById<TextView>(R.id.up_next_label).text = "Next episode · ${next!!.label}"
+            findViewById<TextView>(R.id.up_next_title).text = next.title
+        }
+        card.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     /** Set while the title is a download still arriving. */
@@ -1288,6 +1399,7 @@ class PlayerActivity : ComponentActivity(), GestureController.Callbacks {
 
     companion object {
         const val EXTRA_REQUEST = "request"
+        private const val UP_NEXT_SECONDS = 45
         private val ASPECTS = arrayOf("Fit", "Crop", "Stretch", "16:9", "4:3")
 
         /** The request survives the activity being recreated from the media notification. */

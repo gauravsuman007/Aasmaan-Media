@@ -28,6 +28,17 @@
         app:shutter_background_color="#000000"
         app:keep_content_on_player_reset="true" />
 
+    <!-- The poster until the first frame. A sibling above the surface, never a parent. -->
+    <ImageView
+        android:id="@+id/art"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:importantForAccessibility="no"
+        android:padding="24dp"
+        android:scaleType="fitCenter"
+        android:visibility="gone" />
+
     <!-- Gestures land here; full-screen, transparent, never transformed. -->
     <View
         android:id="@+id/touch"
@@ -246,6 +257,62 @@
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>
+
+    <!-- The next episode, over the end of this one. Tap to go now. -->
+    <LinearLayout
+        android:id="@+id/up_next"
+        android:layout_width="300dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginBottom="104dp"
+        android:layout_marginEnd="20dp"
+        android:background="@drawable/bg_pill"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="10dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/up_next_art"
+            android:layout_width="112dp"
+            android:layout_height="63dp"
+            android:layout_marginEnd="10dp"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/up_next_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="#B3FFFFFF"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/up_next_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="▶ Play now"
+                android:textColor="#f59e0b"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </LinearLayout>
 
     <ImageButton
         android:id="@+id/btn_unlock"

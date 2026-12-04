@@ -282,3 +282,12 @@ an orientation.
   A screen lock only. It is learned the first time the server answers.
 - **Stremio show pages** list every episode from `Details.episodes`; ones not on
   the phone read "Not downloaded" and are dimmed.
+
+## Next episode, and loading art (0.11.0)
+
+A `PlayRequest.nextUrl` answers `{title,label,thumbnail,play}`; `play` with
+`native=1` answers the next PlayRequest, so the page's server picks the source.
+`player/NextEpisode.kt` fetches it a minute before the end, the card shows for
+the last 45 seconds, and the end of the file moves on by itself. With no server
+answer the next downloaded episode is used. The poster covers the picture until
+the first frame.
